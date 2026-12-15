@@ -268,6 +268,19 @@ def render(
                 " Resolve ambiguous performance wording with the exact user phrase and domain before"
                 " asking for clarification. Never select a substitute for an unresolved term."
             )
+        if name == "CROSS_DOMAIN_AGENT":
+            spec["instructions"]["orchestration"] += (
+                " For a monitored well, use the exact HFTS well code in the hfts_well_id dimension"
+                " of cross_domain_sv12. If using resolve_well_id, its domain is the lowercase dataset"
+                " code hfts2, not a business domain. A lookup with a different dataset cannot establish"
+                " absence. Check SV12 for the exact well code, status and filing before giving up."
+                " For mapped-stage estimates inspect the bridge even for a question asking for causes."
+                " Separate job-level observations from hypotheses. No treatment identity is implied."
+                " For equipment failures the existing governed measure is failure_records in"
+                " cross_domain_sv05a, grouped by equip_class. Use this view directly, with no glossary"
+                " prerequisite. For supporting reports, get report_id and pdf_doc_id from SV05a before"
+                " searching operations. Exclude unrelated evidence and describe missing coverage."
+            )
         if experiment == "E6" and agent["search"]:
             # Override the normal conditional-retrieval skill only for the always-on arm.
             spec["instructions"]["orchestration"] += (
