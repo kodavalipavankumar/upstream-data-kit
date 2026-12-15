@@ -9,6 +9,8 @@ PLANE = "OILGAS_OPS.CONTROL_PLANE."
 
 
 def definition(graph, observed, expected):
+    if graph["release"] == "R0001":
+        raise PermissionError("defective baseline")
     dependencies = validate_observed(graph, observed, expected)
     return dict(
         release=graph["release"],
@@ -118,6 +120,8 @@ def smoke(run, op, checksum, observations):
 
 def transition(run, op, prior, rid, checksum, action):
     _owner(run, "PROD_PROMOTE")
+    if rid == "R0001":
+        raise PermissionError("defective baseline")
     if action not in {"PREPARE", "ROLLBACK", "ABORT", "COMMIT"}:
         raise ValueError("unknown action")
     row = run.sql(

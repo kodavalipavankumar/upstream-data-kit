@@ -88,6 +88,12 @@ def attach(spec, name, kind, description, resource, arguments=None):
     spec["tool_resources"][name] = resource
 
 
+def term_directory(target):
+    from ai.knowledge.catalog import Resolver
+
+    return Resolver(target).terms.values()
+
+
 def render(
     target,
     *,
@@ -169,7 +175,18 @@ def render(
                 spec["instructions"]["orchestration"] += (
                     " For domain terminology that changes a measure, call "
                     + prefix
-                    + "resolve_approved_term first."
+                    + "resolve_approved_term before semantic context lookup."
+                    " Use an exact term_id and domain_name from this authorized directory: "
+                    + ", ".join(
+                        term["term_id"] + " (" + term["label"] + ") / " + term["domain"]
+                        for term in term_directory(target)
+                        if term["logical_resource_id"] in agent["views"]
+                    )
+                    + ". Resolve the measure, never a filter value. For engineering or coded terms,"
+                    " retrieve the reviewed definition when a knowledge index is available."
+                    " Reject unsupported or conflicting interpretations. Include the exact approved"
+                    " term_id, revision, fully qualified semantic view, field, grain and units"
+                    " in pruning_question. Filter incident search using SQL report ID, well and date."
                     " Pass its exact term, revision, approved resource, field, grain and units into the Analyst question."
                     " Use only the following logical resource mapping for this release. "
                     + ", ".join(k + "=" + all_views[k]["name"] for k in agent["views"])

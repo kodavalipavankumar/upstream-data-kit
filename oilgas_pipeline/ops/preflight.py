@@ -96,7 +96,11 @@ def check(r):
     monitors = audit("show resource monitors")
     for m in monitors:
         if m["name"] == "OILGAS_V3_LIMIT" and (
-            not roles or float(m["credit_quota"]) != 2 or m["frequency"] != "NEVER"
+            not roles
+            or float(m["credit_quota"]) not in (2, 6)
+            or m.get("suspend_at") != "75%"
+            or m.get("suspend_immediately_at") != "90%"
+            or m["frequency"] != "NEVER"
         ):
             raise PermissionError("monitor collision")
     for w in audit("show warehouses"):

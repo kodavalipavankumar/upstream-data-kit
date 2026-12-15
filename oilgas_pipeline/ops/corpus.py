@@ -27,6 +27,7 @@ NOTES = {
 ORIGINALS = {
     "0058e7b612e36e7d": "operations",
     "012edb8b49f13e17": "operations",
+    "30196d093057b3e7": "operations",
     "6c5c1204e317fc73": "completions",
 }
 

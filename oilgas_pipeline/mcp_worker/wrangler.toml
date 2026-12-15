@@ -1,0 +1,7 @@
+name = "oilgas-training-mcp"
+main = "worker.js"
+compatibility_date = "2026-01-15"
+workers_dev = true
+preview_urls = false
+[observability]
+enabled = false
