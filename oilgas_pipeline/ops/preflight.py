@@ -1,0 +1,112 @@
+"""Read-only checks. Abort on unmanaged names, existing broad access or cost drift."""
+
+from ops.session import ROLES, SERVICES
+
+MARK = "Oilgas V3 personal lab"
+WAREHOUSES = {f"OILGAS_{e}_{k}_WH" for e in ["DEV", "PROD"] for k in ["QUERY", "INDEX"]}
+
+
+def check(r):
+    if r.role != "ACCOUNTADMIN":
+        raise PermissionError("requires full visibility of grant inventory")
+
+    def audit(sql):
+        if not sql.lower().startswith("show "):
+            raise ValueError("metadata")
+        return r.rows(sql)
+
+    roles = {x["name"]: x for x in audit("show roles like 'OILGAS%'")}
+    for name, row in roles.items():
+        if name not in {"OILGAS_" + s for s in ROLES} or row.get("comment") != MARK:
+            raise PermissionError("role name in use")
+    users = audit("show users like 'OILGAS%'")
+    for u in users:
+        if (
+            u["name"] not in {"OILGAS_" + s + "_SVC" for s in SERVICES}
+            or u.get("comment") != MARK
+            or u.get("type") != "SERVICE"
+        ):
+            raise PermissionError("unmanaged principal")
+    if any("OILGAS" in str(row).upper() for row in audit("show grants to role PUBLIC")):
+        raise PermissionError("PUBLIC project access")
+    for db in ("OILGAS_BRONZE", "OILGAS_GOLD_DEV", "OILGAS_GOLD_PROD"):
+        if audit("show future grants in database " + db):
+            raise PermissionError("future grants")
+        if not roles:
+            grants = audit("show grants on database " + db)
+            if (
+                len(grants) != 1
+                or grants[0]["privilege"] != "OWNERSHIP"
+                or grants[0]["grantee_name"] != "ACCOUNTADMIN"
+            ):
+                raise PermissionError("database grant drift")
+    if not roles:
+        dbs = {x["name"] for x in audit("show databases like 'OILGAS%'")}
+        if dbs != {
+            "OILGAS_BRONZE",
+            "OILGAS_SILVER",
+            "OILGAS_GOLD_DEV",
+            "OILGAS_GOLD_PROD",
+        }:
+            raise PermissionError("unexpected project database")
+        for e in ("DEV", "PROD"):
+            if {
+                s["name"] for s in audit("show schemas in database OILGAS_GOLD_" + e)
+            } != {"INFORMATION_SCHEMA", "PUBLIC", "MART"}:
+                raise PermissionError("unmanaged schema")
+    monitors = audit("show resource monitors")
+    for m in monitors:
+        if m["name"] == "OILGAS_V3_LIMIT" and (
+            not roles or float(m["credit_quota"]) != 2 or m["frequency"] != "NEVER"
+        ):
+            raise PermissionError("monitor collision")
+    for w in audit("show warehouses"):
+        if w["name"] in WAREHOUSES and (
+            not roles
+            or w["state"] != "SUSPENDED"
+            or w["size"] != "X-Small"
+            or w.get("comment") != MARK
+        ):
+            raise PermissionError("warehouse collision")
+    return dict(
+        managed_roles=len(roles),
+        managed_users=len(users),
+        future_grants=0,
+        public_grants=0,
+    )
+
+
+def role_audit(r):
+    """Check campaign role separation using admin inventory, before activation."""
+    roles = {x["name"]: x for x in r.rows("show roles like 'OILGAS%'")}
+    if set(roles) != {"OILGAS_" + s for s in ROLES}:
+        raise PermissionError("incomplete role set")
+    for suffix in ROLES:
+        name = "OILGAS_" + suffix
+        members = r.rows("show grants of role " + name)
+        grants = r.rows("show grants to role " + name)
+        if suffix in SERVICES:
+            if [(x["granted_to"], x["grantee_name"]) for x in members] != [
+                ("USER", name + "_SVC")
+            ]:
+                raise PermissionError("role subscribers")
+        if suffix in (
+            "DEV_CI",
+            "DEV_AUTHOR",
+            "DEV_VALIDATOR",
+            "PROD_DEPLOY",
+            "PROD_CONSUMER",
+            "VALIDATOR",
+            "DOCS_ONLY",
+            "STRUCTURED_ONLY",
+        ):
+            denied = "_PROD" if suffix.startswith("DEV") else "_DEV"
+            for grant in grants:
+                if (
+                    grant["granted_on"] in {"ROLE", "ACCOUNT"}
+                    or denied in grant["name"]
+                    or grant["name"].startswith("OILGAS_OPS.CONTROL_PLANE")
+                    and suffix in {"DEV_CI", "PROD_DEPLOY", "DEV_AUTHOR"}
+                ):
+                    raise PermissionError("cross-role or protected grant")
+    return len(roles)
