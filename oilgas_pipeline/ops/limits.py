@@ -53,34 +53,60 @@ class Budget:
         marks = db.execute(
             "select cutoff,original,estimate,evidence from metered_windows order by cutoff"
         ).fetchall()
-        if marks:
-            if len(marks) != 1:
+        # Every mark replaces the cumulative warehouse estimate through its
+        # cutoff. Never add the discounts from successive observations.
+        previous = 0
+        for cutoff, original, estimate, evidence in marks:
+            if cutoff <= previous:
                 raise ValueError("overlapping settlements")
-            cutoff, original, estimate, evidence = marks[0]
+            previous = cutoff
             covered = db.execute(
                 "select sum(amount) from reservations where rowid<=? and category='warehouse'",
                 (cutoff,),
             ).fetchone()[0]
             if not evidence or original != covered or not 0 < estimate <= original:
                 raise ValueError("invalid settlement")
+        if marks:
             totals["warehouse"] -= original - estimate
-            caps = {
-                "warehouse": 1450,
-                "inference": 2220,
-                "index": 235,
-                "serverless": 95,
-            }
+            # After a measured settlement, unused estimates are fungible within
+            # the original pooled spend. Preserve the dedicated monitor cap.
+            caps = dict.fromkeys(CAPS, self.limit)
+            caps["warehouse"] = min(CAPS["warehouse"], self.limit)
+        if db.execute(
+            "select 1 from sqlite_master where type='table' and name='service_settlements'"
+        ).fetchone():
+            for category, cutoff, original, estimate, query in db.execute(
+                "select category,cutoff,original,estimate,evidence from service_settlements"
+            ):
+                covered = db.execute(
+                    "select sum(amount) from reservations where category=? and rowid<=?",
+                    (category, cutoff),
+                ).fetchone()[0]
+                if (
+                    category not in ("inference", "index", "serverless")
+                    or not query
+                    or original != covered
+                    or estimate <= 0
+                ):
+                    raise ValueError("invalid service settlement")
+                totals[category] -= original - estimate
         return totals, caps
 
     def reconcile_idle(self, r):
-        """One warehouse-only reconciliation. Never deduct unmetered AI or service costs."""
+        """Reconcile the same non-renewing monitor after a new idle window. Never deduct unmetered AI or service costs."""
         if r.role != "ACCOUNTADMIN":
             raise PermissionError("monitor authority")
         with self.connection() as db:
             db.execute("begin immediate")
             totals, _ = self.exposure(db)
-            if db.execute("select count(*) from metered_windows").fetchone()[0]:
-                raise ValueError("trial windows already settled")
+            original, last = db.execute(
+                "select sum(amount),max(rowid) from reservations where category='warehouse'"
+            ).fetchone()
+            prior = db.execute(
+                "select coalesce(max(cutoff),0) from metered_windows"
+            ).fetchone()[0]
+            if prior and (not last or last <= prior):
+                raise ValueError("no new warehouse window")
             reserved = totals.get("warehouse", 0)
             if reserved <= 0:
                 raise PermissionError("no warehouse time to settle")
@@ -107,6 +133,12 @@ class Budget:
                 "OILGAS_" + s + "_SVC" for s in SERVICES
             } or any(str(u["disabled"]).lower() != "true" for u in users):
                 raise PermissionError("active service")
+            for service in r.rows("show cortex search services in account"):
+                if service["database_name"].startswith("OILGAS_") and (
+                    service["indexing_state"] != "SUSPENDED"
+                    or service["serving_state"] != "SUSPENDED"
+                ):
+                    raise PermissionError("active project service")
             usage = Decimal(check_monitor(r)["used_credits"])
             from decimal import ROUND_CEILING
 
@@ -120,7 +152,7 @@ class Budget:
             # Retain the historical 0.330 compute margin in addition to global headroom.
             db.execute(
                 "insert into metered_windows select max(rowid),?,?,? from reservations",
-                (reserved, estimate, r.cur.sfqid),
+                (original, estimate, r.cur.sfqid),
             )
 
     def reserve(self, operation, category, amount):
@@ -166,7 +198,7 @@ def check_monitor(r):
 
 
 @contextmanager
-def warehouse(r, budget, operation, role, seconds=120, kind="QUERY"):
+def warehouse(r, budget, operation, role, seconds=120, kind="QUERY", *, service=None):
     """Start one project X-Small window. Caller must enforce the requested wall time."""
     if (
         role not in ("COST_READER", "DEV_AUTHOR", "RELEASE_OWNER", "PROD_PROMOTE")
@@ -180,6 +212,18 @@ def warehouse(r, budget, operation, role, seconds=120, kind="QUERY"):
     name = f"OILGAS_{env}_{kind}_WH"
     if r.role != "ACCOUNTADMIN":
         raise PermissionError("monitor preflight requires administrator")
+    if service is not None:
+        identity = {
+            "DEV_AUTHOR": "OILGAS_DEV_CI",
+            "PROD_PROMOTE": "OILGAS_PROD_DEPLOY",
+        }.get(role)
+        if (
+            not identity
+            or service.role != identity
+            or service.sql("select current_user(),current_role()").fetchone()
+            != (identity + "_SVC", identity)
+        ):
+            raise PermissionError("warehouse service")
     check_monitor(r)
     wh = [w for w in r.rows("show warehouses") if w["name"] == name]
     if (
@@ -195,13 +239,16 @@ def warehouse(r, budget, operation, role, seconds=120, kind="QUERY"):
     budget.reserve(operation, "warehouse", ((seconds + 150) * 1000 + 3599) // 3600)
     r.sql(f"alter warehouse {name} resume", "administrative resume")
     try:
-        r.deadline = time.monotonic() + seconds
-        r.switch(role)
-        r.sql(f"use warehouse {name}")
-        yield r
+        active = service if service is not None else r
+        active.deadline = time.monotonic() + seconds
+        if service is None:
+            r.switch(role)
+        active.sql(f"use warehouse {name}")
+        yield active
     finally:
-        r.deadline = None
-        r.switch("ACCOUNTADMIN")
+        active.deadline = None
+        if r.role != "ACCOUNTADMIN":
+            r.switch("ACCOUNTADMIN")
         if any(
             w["name"] == name and w["state"] == "STARTED"
             for w in r.rows("show warehouses")

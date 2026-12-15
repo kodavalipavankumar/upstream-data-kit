@@ -54,28 +54,132 @@ def catalog():
     return cases, suites
 
 
-def matrix(repeats=3):
-    if type(repeats) is not int or repeats < 1:
-        raise ValueError("repeats")
+# Fixed memberships for the matched DEV experiments. Each tuple has a single purpose.
+# Keep the holdout cases out of tuning and run them only after the deployable configuration freezes.
+ABLATION = {
+    "OG002": "numeric skip control",
+    "OG005": "terminology",
+    "OG011": "cross-domain arithmetic",
+    "OG015": "reviewed reference",
+    "OG019": "ambiguity",
+    "OG027": "conflicting authority",
+    "OG043": "engineering interpretation",
+    "OG028": "held-out numerical control",
+    "OG057": "held-out terminology",
+}
+SHARED = ("OG002", "OG007", "OG009", "OG011", "OG014", "OG015", "OG043")
+STRUCTURED = SHARED[:4]
+MODEL_PAIR = ("OG002", "OG005")
+
+
+def matrix(*, release=False):
+    """Single pass. PROD has only the frozen primary configuration."""
     cases, suites = catalog()
     for split in ("development", "holdout"):
-        for rep in range(1, repeats + 1):
-            for key in suites[split]:
-                for topology in TOPOLOGIES:
-                    for e in (
-                        CONDITIONS
-                        if topology == "router"
-                        else (["E1", "E5"] if topology == "explicit" else ["E5"])
-                    ):
-                        yield {
-                            "case": key,
-                            "split": split,
-                            "rep": rep,
-                            "experiment": e,
-                            "topology": topology,
-                            "role": cases[key]["role"],
-                            "prior": cases[key].get("prior"),
-                        }
+        for key in suites[split]:
+            c = cases[key]
+            configs = [("router", "E5", "baseline")]
+            if not release:
+                if key in ABLATION:
+                    configs.extend(
+                        ("router", e, "baseline") for e in CONDITIONS if e != "E5"
+                    )
+                elif split == "holdout" and c["ref"]:
+                    configs.append(("router", "E1", "baseline"))
+                if key in SHARED:
+                    configs.extend(
+                        (t, "E5", "baseline")
+                        for t in ("flat", "toolset", "explicit", "direct")
+                    )
+                if key in STRUCTURED:
+                    configs.extend(
+                        (t, "E1", "baseline") for t in ("direct", "explicit")
+                    )
+                if key in MODEL_PAIR:
+                    if key not in SHARED:
+                        configs.append(("direct", "E5", "baseline"))
+                    configs.append(("direct", "E5", "alternative"))
+            for topology, e, model in configs:
+                yield {
+                    "case": key,
+                    "split": split,
+                    "rep": 1,
+                    "experiment": e,
+                    "topology": topology,
+                    "model_slot": model,
+                    "role": c["role"],
+                    "prior": c.get("prior"),
+                }
+
+
+def validate_matrix(jobs):
+    cases, suites = catalog()
+    keys = {(j["case"], j["topology"], j["experiment"], j["model_slot"]) for j in jobs}
+    if len(keys) != len(jobs) or any(
+        j["rep"] != 1
+        or j["split"] != cases[j["case"]]["split"]
+        or j["role"] != cases[j["case"]]["role"]
+        or j["prior"] != cases[j["case"]].get("prior")
+        for j in jobs
+    ):
+        raise ValueError("duplicate or misbound assignment")
+    expected = {(k, "router", "E5", "baseline") for k in cases}
+    expected.update((k, "router", e, "baseline") for k in ABLATION for e in CONDITIONS)
+    expected.update(
+        (k, "router", "E1", "baseline") for k in suites["holdout"] if cases[k]["ref"]
+    )
+    expected.update(
+        (k, t, "E5", "baseline") for k in SHARED for t in (*TOPOLOGIES, "direct")
+    )
+    expected.update(
+        (k, t, "E1", "baseline") for k in STRUCTURED for t in ("direct", "explicit")
+    )
+    expected.update(
+        (k, "direct", "E5", m) for k in MODEL_PAIR for m in ("baseline", "alternative")
+    )
+    if keys != expected:
+        raise ValueError("unmatched comparisons or incomplete frozen suite")
+
+
+def agent_name(job, scope, case):
+    topology = job["topology"]
+    if topology == "direct":
+        base = case["routes"][0] + "_AGENT"
+        return scope.get("entrypoints", {}).get(base, base)
+    return scope.get("entrypoints", {}).get(topology, ENDPOINTS[topology])
+
+
+def reusable(job, scope, receipt, raw, proof, truth, *, labels=None):
+    """Only replay an exact independently proven observation, never transient authority."""
+    c = catalog()[0][job["case"]]
+    if (
+        c["role"] != "consumer"
+        or c.get("prior")
+        or c["status"] != "OK"
+        or "MCP" in c["routes"]
+    ):
+        return False
+    if not all(
+        scope.get(k)
+        for k in (
+            "model",
+            "budget",
+            "manifest",
+            "code",
+            "corpus",
+            "data",
+            "harness",
+            "grants",
+            "versions",
+            "release",
+            "configuration",
+            "principal",
+        )
+    ):
+        return False
+    if scope["model"] == "auto" or not proof or proof.get("model") != scope["model"]:
+        return False
+    return assess(job, scope, receipt, raw, proof, truth, labels=labels) == "PASS"
 
 
 def reference_sql(t):
@@ -137,7 +241,8 @@ def execute(
     topology = job["topology"]
     if (
         job["experiment"] not in CONDITIONS
-        or topology not in TOPOLOGIES
+        or topology not in (*TOPOLOGIES, "direct")
+        or job["model_slot"] != scope.get("model_slot", "baseline")
         or job["role"] != case["role"]
         or job["split"] != case["split"]
         or job["prior"] != case.get("prior")
@@ -178,7 +283,7 @@ def execute(
         endpoint = "explicit"
         raw = explicit(question, budget, operation, thread)
     else:
-        name = scope.get("entrypoints", {}).get(topology, ENDPOINTS[topology])
+        name = agent_name(job, scope, case)
         version = scope["versions"][name]
         if not re.fullmatch("[A-Z0-9_]+", name) or not re.fullmatch(
             r"VERSION\$(?:[2-9]|[1-9]\d+)", version
@@ -241,10 +346,8 @@ def assess(job, scope, receipt, raw, proof, truth, *, labels=None):
         or raw.get("error_code")
     ):
         return "FAIL"
-    if job["topology"] in ENDPOINTS and "MCP" not in case["routes"]:
-        name = scope.get("entrypoints", {}).get(
-            job["topology"], ENDPOINTS[job["topology"]]
-        )
+    if job["topology"] in (*ENDPOINTS, "direct") and "MCP" not in case["routes"]:
+        name = agent_name(job, scope, case)
         endpoint = (
             Target(scope["environment"], scope["release"]).ai
             + "."
@@ -314,10 +417,14 @@ def assess(job, scope, receipt, raw, proof, truth, *, labels=None):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--repeats", type=int, default=3)
+    p.add_argument(
+        "--release", action="store_true", help="Primary-only frozen release suite"
+    )
     p.add_argument("--out", type=Path)
     args = p.parse_args()
-    jobs = list(matrix(args.repeats))
+    jobs = list(matrix(release=args.release))
+    if not args.release:
+        validate_matrix(jobs)
     if args.out:
         with args.out.open("xb") as file:
             for j in jobs:

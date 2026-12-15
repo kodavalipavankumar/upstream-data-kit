@@ -76,7 +76,31 @@ class V3(TestCase):
         jobs = list(matrix())
         self.assertEqual(len(cases), 60)
         self.assertEqual(len(suites["holdout"]), 10)
-        self.assertEqual(len(jobs), 1800)
+        from ai.evals.runtime import validate_matrix, ABLATION, SHARED
+
+        validate_matrix(jobs)
+        with self.assertRaises(ValueError):
+            validate_matrix(jobs[:-1])
+        self.assertEqual(len(jobs), 148)
+        self.assertEqual(len(list(matrix(release=True))), 60)
+        for key in ABLATION:
+            self.assertEqual(
+                {
+                    j["experiment"]
+                    for j in jobs
+                    if j["case"] == key and j["topology"] == "router"
+                },
+                set("E" + str(i) for i in range(1, 7)),
+            )
+        for k in SHARED:
+            self.assertEqual(
+                {
+                    j["topology"]
+                    for j in jobs
+                    if j["case"] == k and j["experiment"] == "E5"
+                },
+                {"direct", "router", "toolset", "explicit", "flat"},
+            )
         self.assertEqual(len(set(map(digest, jobs))), len(jobs))
         self.assertFalse(equivalent([[True, 2]], [[1, 2]]))
         self.assertFalse(equivalent([[float("inf")]], [[float("inf")]]))
@@ -132,6 +156,8 @@ class V3(TestCase):
                 for x in Resolver(PROD).terms.values()
             )
         )
+        self.assertEqual(len(Resolver(Target("PROD", "R0002")).terms), 11)
+        self.assertFalse(Resolver(Target("PROD", "R0003")).terms)
         with self.assertRaises(ValueError):
             Resolver(DEV).packet(
                 ["water cut", "water fraction"],

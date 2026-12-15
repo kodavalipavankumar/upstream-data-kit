@@ -21,7 +21,7 @@ DIMENSIONS (
 )
 METRICS (
     f.source_records AS count(case when f.date_quality='ok' and nullif(trim(f.water_source),'') is not null then f.water_source_id end) WITH SYNONYMS ('source records'),
-    f.produced_record_share AS avg(case when f.date_quality='ok' and nullif(trim(f.water_source),'') is not null then case when f.water_source ilike '%produced%' then 1.0 else 0 end end),
+    f.produced_record_share AS avg(case when f.date_quality='ok' and nullif(trim(f.water_source),'') is not null then case when f.water_source ilike '%produced%' then cast(1 as double) else 0 end end),
     f.disclosures AS count(distinct case when f.date_quality='ok' and nullif(trim(f.water_source),'') is not null then f.disclosure_id end)
 )
 COMMENT = 'Produced water share counts reported source records'
