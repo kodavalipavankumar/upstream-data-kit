@@ -1,0 +1,1252 @@
+version: 2
+models:
+- name: dim_well
+  description: 'Conformed well dimension: one row per drilled hole (well or wellbore) across all five datasets. US wells
+    with an API number are keyed ''API:'' + the first 10 API digits, so an HFTS-2 well and its FracFocus disclosures
+    share one row; other wells are keyed by dataset and the dataset''s own id (VOLVE:<wellbore>, HFTS2:<well id>, NLOG:<uwi>,
+    UT_GOM2:<hole>). FracFocus attributes come from the well''s latest disclosure with valid dates.'
+  columns:
+  - name: well_key
+    description: 'Conformed well key: API:<api_10>, VOLVE:<wellbore>, HFTS2:<well id>, NLOG:<uwi> or UT_GOM2:<hole>.'
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: source_dataset
+    description: Dataset the well comes from (hfts2 when an HFTS-2 well also has FracFocus disclosures).
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_dataset')
+          field: source_dataset
+    data_type: varchar
+  - name: well_name
+    data_type: varchar
+  - name: api_10
+    description: First 10 digits of the US API well number (state, county, well).
+    data_type: varchar
+  - name: operator_name
+    description: Operator as submitted to FracFocus; not standardized.
+    data_type: varchar
+  - name: country
+    data_type: varchar
+  - name: state_province
+    data_type: varchar
+  - name: county_name
+    data_type: varchar
+  - name: field_name
+    data_type: varchar
+  - name: latitude
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: longitude
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: volve_wellbore_norm
+    description: Volve wellbore name, normalized (for example 15/9-F-12).
+    data_type: varchar
+  - name: hfts_well_id
+    description: HFTS-2 well id (B1H to B6S).
+    data_type: varchar
+  - name: nlog_uwi
+    description: NLOG unique well identifier.
+    data_type: varchar
+  - name: rig_hole
+    description: UT-GOM2-2 hole (H002, H003).
+    data_type: varchar
+  - name: well_type
+    data_type: varchar
+  - name: status_wellbore
+    data_type: varchar
+  - name: purpose_wellbore
+    data_type: varchar
+  - name: parent_wellbore
+    data_type: varchar
+  - name: fracfocus_disclosures
+    description: Number of FracFocus disclosures filed for the well.
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: dim_date
+  description: One row per calendar day, 1900-01-01 to 2030-12-31.
+  columns:
+  - name: date_day
+    description: The day.
+    data_tests:
+    - unique
+    - not_null
+    data_type: date
+  - name: year
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: quarter
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: month
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: day_of_month
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: day_of_week
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: month_start_date
+    data_type: date
+  config:
+    contract:
+      enforced: true
+- name: dim_dataset
+  description: 'One row per source dataset (volve, hfts2, nlog, fracfocus, ut_gom2): publisher, landing page and licence.
+    Cite these when answering from the dataset. All are public datasets.'
+  columns:
+  - name: source_dataset
+    description: Dataset key.
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: title
+    data_type: varchar
+  - name: publisher
+    data_type: varchar
+  - name: landing_url
+    data_type: varchar
+  - name: license_note
+    data_type: varchar
+  - name: operational_context
+    data_type: varchar
+  - name: public_source_only
+    data_type: boolean
+  config:
+    contract:
+      enforced: true
+- name: dim_document
+  description: One row per original document file (PDF, HTML, text, workbook), uploaded to the stage OILGAS_BRONZE.DOCUMENTS.SOURCE_DOCUMENTS.
+    file_url is the stage URL an agent returns as the citation.
+  columns:
+  - name: doc_id
+    description: Document id (hash of the source path).
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: source_dataset
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_dataset')
+          field: source_dataset
+    data_type: varchar
+  - name: rel_path
+    data_type: varchar
+  - name: file_name
+    data_type: varchar
+  - name: doc_type
+    data_type: varchar
+  - name: title
+    data_type: varchar
+  - name: title_source
+    data_type: varchar
+  - name: report_date
+    data_type: date
+  - name: n_locations
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: n_locations_with_text
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: n_locations_need_ocr
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: extraction_status
+    data_type: varchar
+  - name: extraction_issue
+    data_type: varchar
+  - name: preferred_for_retrieval
+    data_type: boolean
+  - name: twin_rel_path
+    data_type: varchar
+  - name: ddr_report_id
+    description: Volve daily drilling report the document renders (FCT_DRILLING_REPORT.report_id).
+    data_type: varchar
+  - name: wellbore_norm
+    data_type: varchar
+  - name: hfts_well_id
+    data_type: varchar
+  - name: rig_hole
+    data_type: varchar
+  - name: well_key
+    description: Well the document is about, when known.
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: stage_path
+    description: Path of the file on the document stage, <dataset>/<doc_id><extension>.
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: sha256
+    data_type: varchar
+  - name: file_url
+    description: BUILD_STAGE_FILE_URL of the staged file (NULL in the local DuckDB build).
+    data_type: varchar
+  config:
+    contract:
+      enforced: true
+- name: dim_supplier
+  description: One row per FracFocus supplier_key (supplier name with case, spacing and punctuation removed). supplier
+    is the most common spelling; spellings counts the variants merged. Different names for one company (abbreviations,
+    subsidiaries) are not merged. is_placeholder marks values that are not a supplier (Ingredient Container, Listed Above,
+    Operator). A listed chemical supplier is not necessarily the fracturing contractor.
+  columns:
+  - name: supplier_key
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: supplier
+    data_type: varchar
+  - name: spellings
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: is_placeholder
+    description: TRUE for placeholder values; exclude them when counting suppliers.
+    data_type: boolean
+  config:
+    contract:
+      enforced: true
+- name: dim_curve
+  description: 'One row per log curve kind: dataset x mnemonic x unit x index kind, with the published description and
+    how many logs, wells and values carry it. Use it to find the mnemonic for a measurement. canonical_channel is set
+    only for the Volve drilling channels the pipeline normalizes.'
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - source_dataset
+        - mnemonic
+        - unit
+        - index_kind
+  config:
+    contract:
+      enforced: true
+  columns:
+  - name: source_dataset
+    data_type: varchar
+  - name: mnemonic
+    data_type: varchar
+  - name: unit
+    data_type: varchar
+  - name: index_kind
+    data_type: varchar
+  - name: canonical_channel
+    data_type: varchar
+  - name: curve_description
+    data_type: varchar
+  - name: distinct_descriptions
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: logs
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: wells
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: n_values
+    data_type: '{{ ''hugeint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: value_min
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: value_max
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+- name: dim_strat_unit
+  description: One row per NLOG stratigraphic unit code that core plugs are assigned to.
+  columns:
+  - name: strat_unit_cd
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: strat_unit_nm
+    data_type: varchar
+  config:
+    contract:
+      enforced: true
+- name: fct_production_daily
+  description: One row per Volve wellbore and day from the daily production sheet. Volume units are not declared on the
+    daily sheet (the monthly sheet is Sm3), so compare volumes within this table only. Equinor's North Sea field, not
+    US land.
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - wellbore_norm
+        - prod_date
+  columns:
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: wellbore_norm
+    data_type: varchar
+  - name: prod_date
+    data_type: date
+  - name: npd_wellbore_code
+    data_type: varchar
+  - name: npd_wellbore_name
+    data_type: varchar
+  - name: npd_field_name
+    data_type: varchar
+  - name: npd_facility_name
+    data_type: varchar
+  - name: on_stream_hrs
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_downhole_pressure
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_downhole_temperature
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_dp_tubing
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_annulus_press
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_choke_size_p
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_choke_uom
+    data_type: varchar
+  - name: avg_whp_p
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_wht_p
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: dp_choke_size
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: oil_vol
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: gas_vol
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: water_vol
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: water_injected_vol
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: flow_kind
+    data_type: varchar
+  - name: well_type
+    data_type: varchar
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_row
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_production_monthly
+  description: One row per Volve wellbore and month in standard cubic metres (Sm3). water_cut_fraction = water / (oil
+    + water).
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - wellbore_norm
+        - prod_year
+        - prod_month
+  columns:
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: wellbore_norm
+    data_type: varchar
+  - name: wellbore_name
+    data_type: varchar
+  - name: npd_code
+    data_type: varchar
+  - name: prod_year
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: prod_month
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: month_start_date
+    data_type: date
+  - name: on_stream_hrs
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: oil_sm3
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: gas_sm3
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: water_sm3
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: gi_sm3
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: wi_sm3
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: water_cut_fraction
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_row
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_drilling_report
+  description: One row per Volve daily drilling report, with the real-time sensor data recorded inside the report's own
+    period (local midnight to local midnight) from the one WITSML log with the most core channel values. Sensor columns
+    are NULL when no sensor data covers the period. sensor_depth_gain_m is comparable with reported_distance_drilled.
+    pdf_doc_id is the citation. Report days are local and sensor days UTC, so a one to two hour offset remains.
+  columns:
+  - name: report_id
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: wellbore_norm
+    data_type: varchar
+  - name: report_date
+    description: Report day (local).
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_date')
+          field: date_day
+    data_type: date
+  - name: report_no
+    data_type: varchar
+  - name: version_kind
+    data_type: varchar
+  - name: report_period_start_utc
+    data_type: '{{ ''timestamp'' if target.type == ''duckdb'' else ''timestamp_ntz'' }}'
+  - name: report_period_end_utc
+    data_type: '{{ ''timestamp'' if target.type == ''duckdb'' else ''timestamp_ntz'' }}'
+  - name: rig_name_npd
+    data_type: varchar
+  - name: drill_contractor
+    data_type: varchar
+  - name: operator
+    data_type: varchar
+  - name: reported_md
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: md_uom
+    data_type: varchar
+  - name: reported_tvd
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: tvd_uom
+    data_type: varchar
+  - name: reported_distance_drilled
+    description: Distance drilled in the report period, as reported (unit in dist_drill_uom).
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: dist_drill_uom
+    data_type: varchar
+  - name: dia_hole
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: dia_hole_uom
+    data_type: varchar
+  - name: summary_24h
+    data_type: varchar
+  - name: forecast_24h
+    data_type: varchar
+  - name: sensor_log_name
+    data_type: varchar
+  - name: sensor_samples
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: on_bottom_samples
+    data_type: '{{ ''hugeint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: median_on_bottom_rop_m_h
+    description: Median rate of penetration (m/h) over on-bottom sensor samples.
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: max_hole_depth_m
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: sensor_depth_gain_m
+    description: Hole depth gained in the report period by the sensor log (m).
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: pdf_doc_id
+    description: The report's PDF (DIM_DOCUMENT).
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_document')
+          field: doc_id
+    data_type: varchar
+  - name: pdf_rel_path
+    data_type: varchar
+  config:
+    contract:
+      enforced: true
+- name: fct_drilling_activity
+  description: One row per activity interval in a Volve daily drilling report. activity_class and activity_type split
+    the operator's own code ('class -- type'); interruption hours are activity_class = 'interruption', coded by the operator,
+    not inferred from ROP or data gaps. Contractor and rig are as stated in the report; pdf_doc_id is the citation.
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - report_id
+        - seq
+  columns:
+  - name: report_id
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('fct_drilling_report')
+          field: report_id
+    data_type: varchar
+  - name: seq
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: wellbore_norm
+    data_type: varchar
+  - name: report_date
+    data_type: date
+  - name: rig_name_npd
+    data_type: varchar
+  - name: drill_contractor
+    data_type: varchar
+  - name: dtim_start_utc
+    data_type: '{{ ''timestamp'' if target.type == ''duckdb'' else ''timestamp_ntz'' }}'
+  - name: dtim_end_utc
+    data_type: '{{ ''timestamp'' if target.type == ''duckdb'' else ''timestamp_ntz'' }}'
+  - name: duration_hours
+    description: Interval length in hours.
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: md_at_end
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: md_uom
+    data_type: varchar
+  - name: phase
+    data_type: varchar
+  - name: proprietary_code
+    data_type: varchar
+  - name: activity_class
+    data_type: varchar
+  - name: activity_type
+    data_type: varchar
+  - name: state
+    data_type: varchar
+  - name: state_detail_activity
+    data_type: varchar
+  - name: comments
+    data_type: varchar
+  - name: pdf_doc_id
+    data_type: varchar
+  config:
+    contract:
+      enforced: true
+- name: fct_equipment_failure
+  description: 'One row per equipment failure recorded in a Volve daily drilling report: reported events, not maintenance
+    records. Repair time and lost time are not available (in the source the repair time always equals the failure time
+    and lost production is always 0).'
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - report_id
+        - seq
+  columns:
+  - name: report_id
+    data_type: varchar
+  - name: seq
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: wellbore_norm
+    data_type: varchar
+  - name: report_date
+    data_type: date
+  - name: rig_name_npd
+    data_type: varchar
+  - name: equip_class
+    data_type: varchar
+  - name: failure_utc
+    data_type: '{{ ''timestamp'' if target.type == ''duckdb'' else ''timestamp_ntz'' }}'
+  - name: md
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: md_uom
+    data_type: varchar
+  - name: description
+    data_type: varchar
+  - name: pdf_doc_id
+    data_type: varchar
+  config:
+    contract:
+      enforced: true
+- name: fct_drilling_sensor_daily
+  description: 'One row per Volve wellbore and UTC day from the single WITSML log with the most core channel values,
+    so overlapping logs are not double counted. On-bottom means ROP > 0, WOB > 0 and bit within 1 m of hole depth; on-bottom
+    metrics are medians because the source ROP channels contain large spikes. Units: m/h, kN, rpm, kN.m, kPa, L/min,
+    m. Channels with unresolved units or values outside physical limits are excluded.'
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - wellbore_norm
+        - day_utc
+  columns:
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: wellbore_norm
+    data_type: varchar
+  - name: day_utc
+    data_type: date
+  - name: log_key
+    data_type: varchar
+  - name: log_name
+    data_type: varchar
+  - name: service_company
+    data_type: varchar
+  - name: samples
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: core_channel_values
+    data_type: '{{ ''hugeint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: on_bottom_samples
+    data_type: '{{ ''hugeint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: median_on_bottom_rop_m_h
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: median_on_bottom_wob_kn
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: median_on_bottom_rpm
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: median_on_bottom_torque_knm
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_spp_kpa
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: max_spp_kpa
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_flow_in_l_min
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: max_hole_depth_m
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_rig_sensor_daily
+  description: 'One row per hole and publisher day of UT-GOM2-2 rig telemetry: scientific methane-hydrate coring in the
+    Gulf of Mexico, an operational analog, not shale drilling. Hours are counts of one-second samples; the time zone
+    is unresolved.'
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - hole
+        - report_day
+  columns:
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: hole
+    data_type: varchar
+  - name: report_day
+    data_type: date
+  - name: source_kind
+    data_type: varchar
+  - name: seconds_recorded
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: max_total_depth_ft
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: hours_pumps_flowing
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: hours_top_drive_turning
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: avg_spp_when_flowing_psi
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: max_spp_psi
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: avg_flow_when_flowing_gpm
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_frac_job
+  description: 'One row per FracFocus disclosure (one hydraulic fracturing job): a job-level summary, not pumping telemetry.
+    Filter date_quality = ''ok'' for trends (future_date marks typed years such as 3012). disclosures_same_well_start
+    > 1 means several filings for one well and start date, none marked authoritative: count wells with COUNT(DISTINCT
+    well_key). Operator names are as submitted and not standardized. Water volumes are US gallons as reported.'
+  columns:
+  - name: disclosure_id
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: well_key
+    description: Conformed well key (DIM_WELL), API:<api_10>.
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: api_number
+    data_type: varchar
+  - name: api_10
+    data_type: varchar
+  - name: state_name
+    data_type: varchar
+  - name: county_name
+    data_type: varchar
+  - name: operator_name
+    data_type: varchar
+  - name: well_name
+    data_type: varchar
+  - name: job_start_date
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_date')
+          field: date_day
+        config:
+          where: date_quality = 'ok'
+    data_type: date
+  - name: job_end_date
+    data_type: date
+  - name: job_year
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: job_duration_days
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: total_base_water_volume_gal
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: total_base_non_water_volume_gal
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: tvd_unit_unresolved
+    description: True vertical depth as reported; the unit is not declared.
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: latitude
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: longitude
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: projection
+    data_type: varchar
+  - name: ff_version
+    data_type: varchar
+  - name: federal_well
+    data_type: boolean
+  - name: indian_well
+    data_type: boolean
+  - name: date_quality
+    description: ok, missing_date, end_before_start, future_date or date_before_registry_era (before 2008).
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - ok
+          - missing_date
+          - end_before_start
+          - future_date
+          - date_before_registry_era
+    data_type: varchar
+  - name: disclosures_same_well_start
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_record_no
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_frac_ingredient
+  description: One row per FracFocus registry record (disclosure x purpose x ingredient), with the job's well, date,
+    state and date_quality copied down from the disclosure. A purpose row can have no ingredient (ingredients_id NULL).
+    Join DIM_SUPPLIER for the canonical supplier spelling and to drop placeholders.
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - source_rel_path
+        - source_record_no
+  columns:
+  - name: disclosure_id
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('fct_frac_job')
+          field: disclosure_id
+    data_type: varchar
+  - name: purpose_id
+    data_type: varchar
+  - name: ingredients_id
+    data_type: varchar
+  - name: well_key
+    data_type: varchar
+  - name: job_start_date
+    data_type: date
+  - name: job_year
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: state_name
+    data_type: varchar
+  - name: date_quality
+    data_type: varchar
+  - name: supplier_key
+    description: Supplier name with case, spacing and punctuation removed (DIM_SUPPLIER).
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_supplier')
+          field: supplier_key
+    data_type: varchar
+  - name: supplier
+    data_type: varchar
+  - name: trade_name
+    data_type: varchar
+  - name: purpose
+    data_type: varchar
+  - name: cas_number
+    data_type: varchar
+  - name: ingredient_name
+    data_type: varchar
+  - name: ingredient_common_name
+    data_type: varchar
+  - name: percent_high_additive
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: percent_hf_job
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: mass_ingredient_lb
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: claimant_company
+    data_type: varchar
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_record_no
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_frac_water_source
+  description: One row per water source reported on a FracFocus disclosure, with the job's well, date, state and date_quality.
+    Only some disclosures report water sources.
+  columns:
+  - name: water_source_id
+    data_tests:
+    - unique
+    - not_null
+    data_type: varchar
+  - name: disclosure_id
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('fct_frac_job')
+          field: disclosure_id
+    data_type: varchar
+  - name: well_key
+    data_type: varchar
+  - name: job_start_date
+    data_type: date
+  - name: job_year
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: state_name
+    data_type: varchar
+  - name: date_quality
+    data_type: varchar
+  - name: water_source
+    data_type: varchar
+  - name: percent_of_water
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_record_no
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_frac_stage
+  description: 'One row per fracturing stage in the HFTS-2 OptaSense fracture maps (wells B1H and B2H): timing and perforation
+    geometry only, no pressure, rate or proppant history. Depth units are not declared.'
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - monitored_well
+        - stage
+  columns:
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: monitored_well
+    data_type: varchar
+  - name: stage
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: stage_start_utc
+    data_type: '{{ ''timestamp'' if target.type == ''duckdb'' else ''timestamp_ntz'' }}'
+  - name: top_perf
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: bottom_perf
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: perforated_interval_length
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: cluster_count
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: perf_count
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: frac_1
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: frac_2
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: frac_3
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: hours_since_previous_stage
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_row
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: stage_date
+    data_type: date
+  config:
+    contract:
+      enforced: true
+- name: fct_rock_sample
+  description: One row per depth sample of HFTS-2 derived rock properties (third-party analysis, not direct measurement).
+    Depths in ft.
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - source_rel_path
+        - source_record_no
+  columns:
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: well_id
+    data_type: varchar
+  - name: depth_md_ft
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: tvd_ft
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: inc_deg
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: orient
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: rhob_gcc
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: dtc_usft
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: dts_usft
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: vp_ms
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: vs_ms
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: pr_dyn
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: e_gpa
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: e_mpsi
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: bi_e_pct
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: bi_pr_pct
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: bi_pct
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_record_no
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_core_plug
+  description: One row per NLOG core plug measurement (Netherlands). Porosity and permeability units are not declared
+    in the files. Includes wells of all purposes.
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - source_rel_path
+        - source_record_no
+  columns:
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: nitg_nr
+    data_type: varchar
+  - name: uwi
+    data_type: varchar
+  - name: short_nm
+    data_type: varchar
+  - name: depth
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: porosity
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: hor_permeability
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: grain_density
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: vert_permeability
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: formation_factor
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: analysis_nr
+    data_type: varchar
+  - name: core_nr
+    data_type: varchar
+  - name: lab
+    data_type: varchar
+  - name: lab_key
+    data_type: varchar
+  - name: lab_nr
+    data_type: varchar
+  - name: lab_report_date_raw
+    data_type: varchar
+  - name: lab_report_date
+    data_type: date
+  - name: remark
+    data_type: varchar
+  - name: top_strat
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: bottom_strat
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: strat_unit_cd
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_strat_unit')
+          field: strat_unit_cd
+    data_type: varchar
+  - name: strat_unit_nm
+    data_type: varchar
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_record_no
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: fct_gas_sample
+  description: One row per NLOG gas sample with the main species as columns. species_total sums only single-compound
+    values, so group totals, isotope ratios and gas properties are not double counted; it lies within 95 to 105 for almost
+    every sample. The unit is not stated; the totals are consistent with mole percent.
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - source_rel_path
+        - source_record_no
+  columns:
+  - name: well_key
+    description: Conformed well key (DIM_WELL).
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: sample_nr
+    data_type: varchar
+  - name: uwi
+    data_type: varchar
+  - name: short_nm
+    data_type: varchar
+  - name: formation
+    data_type: varchar
+  - name: upper_depth
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: lower_depth
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: sample_type
+    data_type: varchar
+  - name: analysis_type
+    data_type: varchar
+  - name: gas_comp_type
+    data_type: varchar
+  - name: owner
+    data_type: varchar
+  - name: laboratory
+    data_type: varchar
+  - name: sampling_date
+    data_type: date
+  - name: analysis_date
+    data_type: date
+  - name: species_reported
+    data_type: '{{ ''hugeint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: group_totals_reported
+    data_type: '{{ ''hugeint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: species_total
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: methane
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: ethane
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: propane
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: co2
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: n2
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: h2s
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
+  - name: source_rel_path
+    data_type: varchar
+  - name: source_record_no
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  config:
+    contract:
+      enforced: true
+- name: document_chunk
+  description: 'One row per retrieval chunk: the corpus for Cortex Search. Excludes HTML twins of daily reports, label-only
+    fragments (under 50 characters with no digit) and repeated text (identical chunks appear once, cited to the first
+    file; identical_chunks counts the copies). Cite with title, rel_path and page_number, or file_url. Incremental, so
+    a rebuild keeps the table and any search service on it.'
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - doc_id
+        - location
+        - chunk_index
+  columns:
+  - name: doc_id
+    data_tests:
+    - not_null
+    - relationships:
+        arguments:
+          to: ref('dim_document')
+          field: doc_id
+    data_type: varchar
+  - name: source_dataset
+    data_type: varchar
+  - name: rel_path
+    data_type: varchar
+  - name: stage_path
+    data_type: varchar
+  - name: title
+    data_type: varchar
+  - name: doc_type
+    data_type: varchar
+  - name: report_date
+    data_type: date
+  - name: location_type
+    data_type: varchar
+  - name: page_number
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: location
+    data_type: varchar
+  - name: chunk_index
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: chunk_text
+    description: The passage text.
+    data_type: varchar
+  - name: n_chars
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: extraction_method
+    data_type: varchar
+  - name: ddr_report_id
+    data_type: varchar
+  - name: wellbore_norm
+    data_type: varchar
+  - name: hfts_well_id
+    data_type: varchar
+  - name: rig_hole
+    data_type: varchar
+  - name: well_key
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_well')
+          field: well_key
+    data_type: varchar
+  - name: publisher
+    data_type: varchar
+  - name: license_note
+    data_type: varchar
+  - name: identical_chunks
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: file_url
+    data_type: varchar
+  config:
+    contract:
+      enforced: true
+- name: rpt_data_quality_checks
+  description: 'One row per data quality check across all datasets: rows flagged, rows checked and how the pipeline handled
+    them. table_name is the bronze OILGAS_BRONZE SCHEMA.TABLE. Read it before trusting an aggregate over a flagged column.'
+  data_tests:
+  - dbt_utils.unique_combination_of_columns:
+      arguments:
+        combination_of_columns:
+        - dataset
+        - check_name
+  config:
+    contract:
+      enforced: true
+  columns:
+  - name: dataset
+    data_type: varchar
+  - name: check_name
+    data_type: varchar
+  - name: table_name
+    data_type: varchar
+  - name: rows_flagged
+    data_type: '{{ ''hugeint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: rows_checked
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: handling
+    data_type: varchar
+- name: rpt_source_coverage
+  description: How every source file was handled (parsed, document, duplicate, excluded, ...), for lineage questions.
+  config:
+    contract:
+      enforced: true
+  columns:
+  - name: source_group
+    data_type: varchar
+  - name: classification
+    data_type: varchar
+  - name: status
+    data_type: varchar
+  - name: files
+    data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
+  - name: size_gb
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'

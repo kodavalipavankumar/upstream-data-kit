@@ -1,0 +1,32 @@
+# Run dbt from this folder: dbt looks for profiles.yml in the current directory first.
+#   dbt build                  local: DuckDB over ../../oilgas_output/parquet (no Snowflake)
+#   dbt build --target dev     Snowflake: silver views + OILGAS_GOLD_DEV
+#   prod is only for isolated builds via an explicit approved release and source mapping.
+# Snowflake settings come from environment variables; setup_snowflake_connection.py prints the setx lines.
+# No password or key is stored here: key-pair authentication reads the private key file on this computer.
+oilgas:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('OILGAS_LOCAL_DB', '../../oilgas_output/state/oilgas_local.duckdb') }}"
+      schema: MART
+      threads: 2
+      settings:
+        memory_limit: "3GB"
+        preserve_insertion_order: false
+        temp_directory: "{{ env_var('OILGAS_DUCKDB_TMP', '../../oilgas_output/state/duckdb_tmp') }}"
+    dev: &snowflake
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', '') }}"
+      user: "{{ env_var('SNOWFLAKE_USER', '') }}"
+      authenticator: snowflake_jwt
+      private_key_path: "{{ env_var('SNOWFLAKE_PRIVATE_KEY_PATH', '') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE') }}"
+      database: OILGAS_GOLD_DEV
+      schema: MART
+      threads: 4
+    prod:
+      <<: *snowflake
+      database: OILGAS_GOLD_PROD

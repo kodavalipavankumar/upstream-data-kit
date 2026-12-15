@@ -1,0 +1,5 @@
+oilgas_pipeline/dbt/seeds/**/*.csv text eol=lf
+oilgas_pipeline/ai/** text eol=lf
+oilgas_pipeline/dbt/**/*.sql text eol=lf
+oilgas_pipeline/dbt/**/*.yml text eol=lf
+oilgas_pipeline/tests/fixtures/**/*.txt text eol=lf

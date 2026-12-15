@@ -1,0 +1,7 @@
+ALTER TABLE {{ source }} SET CHANGE_TRACKING = TRUE;
+CREATE CORTEX SEARCH SERVICE {{ fqn }}
+  ON chunk_text ATTRIBUTES {{ attrs | join(', ') }}
+  WAREHOUSE = {{ warehouse }}
+  TARGET_LAG = '12 hours'
+  EMBEDDING_MODEL = '{{ embedding }}'
+  AS SELECT * FROM {{ source }};

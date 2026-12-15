@@ -1,0 +1,49 @@
+VOLVE_AGENT:
+  purpose: Norwegian Volve production, drilling activity, interruptions, equipment and telemetry
+  views: [SV01, SV02, SV03, SV04, SV05a, SV05b]
+  search: [operations, knowledge]
+  skills: [production-analysis, interruption-analysis, incident-evidence, engineering-root-cause-investigation]
+  tools: [calculate_water_cut, get_report_evidence]
+  example: Which wellbore produced the most oil in 2015?
+FRACFOCUS_AGENT:
+  purpose: US disclosure water, ingredients, operators and chemical suppliers
+  views: [SV06, SV07, SV08]
+  search: [completions, knowledge]
+  skills: [frac-disclosure-analysis, water-source-analysis]
+  tools: []
+  example: Which operators had the most valid Texas filings in 2024?
+HFTS2_AGENT:
+  purpose: HFTS-2 monitored stages, stage cadence and rock properties
+  views: [SV09, SV10]
+  search: [completions, knowledge]
+  skills: [stage-rock-analysis, engineering-root-cause-investigation]
+  tools: []
+  example: How many stages were mapped for each monitored well?
+DOCUMENTS_AGENT:
+  purpose: Report quotations and evidence from approved original documents
+  views: []
+  search: [operations, completions]
+  skills: [incident-evidence]
+  tools: [get_report_evidence, document_link]
+  example: Which reports mention stuck pipe?
+KNOWLEDGE_AGENT:
+  purpose: Engineering definitions and reference principles from reviewed manuals
+  views: []
+  search: [knowledge]
+  skills: [evidence-synthesis]
+  tools: []
+  example: What does the reference glossary say about vertical depth?
+CROSS_DOMAIN_AGENT:
+  purpose: Verified cross-source attribution or measurements with matching report evidence
+  views: [SV12, SV03, SV06, SV09]
+  search: [operations, completions, knowledge]
+  skills: [cross-domain-reconciliation, interruption-analysis, evidence-synthesis, engineering-root-cause-investigation]
+  tools: [well_360, get_hfts_job_stage_metric, get_report_evidence]
+  example: Can the B2H disclosure be matched to the mapped stages?
+DATA_STEWARD_AGENT:
+  purpose: Quality checks and source file coverage
+  views: [SV16a, SV16b]
+  search: []
+  skills: [quality-aware-answer]
+  tools: [get_data_coverage]
+  example: Which source files were excluded?

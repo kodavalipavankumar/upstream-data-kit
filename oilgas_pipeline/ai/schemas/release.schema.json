@@ -1,0 +1,109 @@
+{
+  "type": "object",
+  "required": [
+    "environment",
+    "release",
+    "state",
+    "commit",
+    "source",
+    "rendered",
+    "inputs",
+    "graph",
+    "mode",
+    "config",
+    "corpus"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "environment": {
+      "enum": [
+        "DEV",
+        "PROD"
+      ]
+    },
+    "release": {
+      "type": "string",
+      "pattern": "^R[0-9]{4,10}$"
+    },
+    "state": {
+      "enum": [
+        "PREVIEW",
+        "PACKAGED"
+      ]
+    },
+    "commit": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "source": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "corpus": {
+      "type": [
+        "null",
+        "string"
+      ],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rendered": {
+      "$ref": "#/$defs/files"
+    },
+    "inputs": {
+      "$ref": "#/$defs/files"
+    },
+    "config": {
+      "type": "object",
+      "required": [
+        "release_id",
+        "source_snapshot",
+        "as_of",
+        "enable_corpus"
+      ]
+    },
+    "graph": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "mode": {
+      "enum": [
+        "manual",
+        "sql",
+        "dbt"
+      ]
+    }
+  },
+  "$defs": {
+    "files": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "state": {
+        "const": "PACKAGED"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "commit": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+version: 2
+sources:
+  - name: review
+    database: "{{ target.database }}"
+    schema: KNOWLEDGE
+    tables:
+      - name: APPROVED_REVISIONS
+      - name: REFERENCE_CHUNKS

@@ -1,0 +1,46 @@
+# Silver and gold layers of the oil and gas demo. Bronze is loaded by ../load_snowflake.py.
+#   bronze  OILGAS_BRONZE.<SOURCE>.<TABLE>       parsed tables (sources.yml)
+#   silver  OILGAS_SILVER_<ENV>.<SOURCE>.<TABLE>       views: cleaned, standardized, WELL_KEY added
+#   gold    OILGAS_GOLD_DEV.MART / OILGAS_GOLD_PROD.MART   star schema tables (database set by the target in profiles.yml)
+# The local target builds the same models in one DuckDB file over the local Parquet, so everything is testable offline.
+name: oilgas
+version: "1.0.0"
+config-version: 2
+profile: oilgas
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  bronze_db: OILGAS_BRONZE
+  document_stage: "@OILGAS_BRONZE.DOCUMENTS.SOURCE_DOCUMENTS"
+
+# dbt creates schemas, not databases: load_snowflake.py setup creates environment Silver and the gold databases
+# (config.toml dbt_databases). Gold's database is the target's own (profiles.yml).
+
+models:
+  oilgas:
+    silver:
+      +database: "OILGAS_SILVER_{{ target.name | upper }}"
+      +materialized: view
+      fracfocus: {+schema: FRACFOCUS}
+      volve: {+schema: VOLVE}
+      rig_operations: {+schema: RIG_OPERATIONS}
+      hfts2: {+schema: HFTS2}
+      nlog: {+schema: NLOG}
+      documents: {+schema: DOCUMENTS}
+      control: {+schema: CONTROL}
+    cross_domain:
+      +schema: MART
+      +materialized: table
+    gold:
+      +schema: MART
+      +materialized: table
+      # Descriptions become Snowflake comments, which semantic views and agents read.
+      +persist_docs: {relation: true, columns: true}
+
+seeds:
+  oilgas:
+    ontology:
+      +schema: KNOWLEDGE

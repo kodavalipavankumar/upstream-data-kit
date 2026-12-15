@@ -1,0 +1,88 @@
+# Bronze: the tables load_snowflake.py loads into OILGAS_BRONZE, one schema per source.
+# Only the tables silver reads are listed. Column meanings and units are in ../docs/DATA_DICTIONARY.md.
+# On the local DuckDB target, external_location reads the same table from the local Parquet output instead.
+version: 2
+
+sources:
+  - name: fracfocus
+    database: "{{ var('bronze_db') }}"
+    schema: FRACFOCUS
+    description: FracFocus chemical disclosure registry, parsed from the published CSV files.
+    config: &parquet
+      external_location: "read_parquet('{{ env_var('OILGAS_PARQUET', '../../oilgas_output/parquet') }}/{schema}/{identifier}/*.parquet')"
+    tables:
+      - name: DISCLOSURE
+      - name: REGISTRY_INGREDIENT
+      - name: WATER_SOURCE
+
+  - name: volve
+    database: "{{ var('bronze_db') }}"
+    schema: VOLVE
+    description: Equinor Volve field data, parsed from the production workbook, daily drilling report XML and WITSML files.
+    config: *parquet
+    tables:
+      - name: PRODUCTION_DAILY
+      - name: PRODUCTION_MONTHLY
+      - name: DDR_REPORT
+      - name: DDR_ACTIVITY
+      - name: DDR_EQUIP_FAILURE
+      - name: DDR_FLUID
+      - name: WITSML_WELLBORE
+      - name: WITSML_LOG_PART
+      - name: WITSML_LOG_CURVE
+      - name: WITSML_LOG_CHANNEL_MAP
+      - name: WITSML_TRAJECTORY_STATION
+      - name: WITSML_DRILLING_TIME
+
+  - name: rig_operations
+    database: "{{ var('bronze_db') }}"
+    schema: RIG_OPERATIONS
+    description: UT-GOM2-2 rig telemetry, parsed from the daily Excel workbooks.
+    config: *parquet
+    tables:
+      - name: RIG_TELEMETRY
+
+  - name: hfts2
+    database: "{{ var('bronze_db') }}"
+    schema: HFTS2
+    description: HFTS-2 field data, parsed from LAS files, survey and fracture-map workbooks, rock-property CSVs and DAS HDF5 files.
+    config: *parquet
+    tables:
+      - name: LAS_FILE
+      - name: LAS_CURVE
+      - name: SURVEY_STATION
+      - name: ROCK_PROPERTY
+      - name: FRACTURE_MAP
+      - name: FIBER_FILE
+      - name: FIBER_PHASE_SAMPLE
+
+  - name: nlog
+    database: "{{ var('bronze_db') }}"
+    schema: NLOG
+    description: NLOG Dutch borehole data, parsed from the published CSV files.
+    config: *parquet
+    tables:
+      - name: POROPERM
+      - name: STRATIGRAPHY
+      - name: DIRECTIONAL_SURVEY
+      - name: GAS_COMPOSITION_SAMPLE
+      - name: GAS_COMPOSITION_VALUE
+
+  - name: documents
+    database: "{{ var('bronze_db') }}"
+    schema: DOCUMENTS
+    description: Document catalog and text chunks extracted from PDF, HTML, text and workbook files. The files themselves are in the stage DOCUMENTS.SOURCE_DOCUMENTS.
+    config: *parquet
+    tables:
+      - name: DOCUMENT
+      - name: DOCUMENT_TEXT
+      - name: SOURCE_ATTRIBUTION
+
+  - name: control
+    database: "{{ var('bronze_db') }}"
+    schema: CONTROL
+    description: Pipeline lineage. Every source file, how it was classified, and every parse issue.
+    config: *parquet
+    tables:
+      - name: SOURCE_FILE
+      - name: DATA_QUALITY_ISSUE
