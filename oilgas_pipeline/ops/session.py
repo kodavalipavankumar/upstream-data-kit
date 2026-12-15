@@ -6,9 +6,11 @@ import json
 import os
 import re
 import time
+from threading import Lock
 from contextlib import contextmanager
 import snowflake.connector as sf
 
+_journal_lock = Lock()
 HERE = Path(__file__).resolve().parents[1]
 OUT = HERE / "reports" / "runtime"
 ROLES = (
@@ -59,9 +61,11 @@ class Run:
         start = time.monotonic()
         if self.deadline is not None and start >= self.deadline:
             raise TimeoutError("warehouse window closed")
-        status = "OK"
+        status = "FAILED"
         try:
-            return self.cur.execute(sql, params)
+            result = self.cur.execute(sql, params)
+            status = "OK"
+            return result
         except sf.Error as exc:
             status = str(exc.errno)
             raise
@@ -74,7 +78,11 @@ class Run:
                 code=status,
                 seconds=round(time.monotonic() - start, 3),
             )
-            with (OUT / "queries.jsonl").open("a", encoding="utf8") as f:
+            # Preserve the original trial journal. Separate concurrent processes and serialize threads.
+            with (
+                _journal_lock,
+                (OUT / f"queries-{os.getpid()}.jsonl").open("a", encoding="utf8") as f,
+            ):
                 f.write(json.dumps(summary) + "\n")
 
     def rows(self, sql, label=None):
@@ -92,7 +100,7 @@ class Run:
         if self.sql("SELECT CURRENT_ROLE()").fetchone()[0] != full:
             raise PermissionError("wrong active role")
 
-    def identity(self):
+    def identity(self, restored_snapshot=None):
         self.sql("USE SECONDARY ROLES NONE")
         org, ac, loc, region, role, usr = self.sql(
             "select current_organization_name(),current_account_name(),current_account(),current_region(),current_role(),current_user()"
@@ -114,6 +122,11 @@ class Run:
         ):
             raise PermissionError("unexpected principal")
         self.user = '"' + usr.replace('"', '""') + '"'
+        if restored_snapshot is not None:
+            from ops.preflight import restored_bronze
+
+            restored_bronze(self, restored_snapshot)
+            return self
         for env in ["DEV", "PROD"]:
             tables = {
                 r["name"]: r["rows"]
@@ -129,7 +142,7 @@ class Run:
 
 
 @contextmanager
-def session():
+def session(*, restored_snapshot=None):
     con = sf.connect(
         connection_name="oilgas_demo",
         role="ACCOUNTADMIN",
@@ -143,7 +156,7 @@ def session():
         },
     )
     try:
-        yield Run(con).identity()
+        yield Run(con).identity(restored_snapshot)
     finally:
         con.close()
 

@@ -50,22 +50,12 @@ def evaluate(r, der, t, budget, attempt, *, analyst=True):
             allow_redirects=False,
             timeout=70,
         )
-        if response.status_code == 200 and response.headers.get(
-            "Content-Type", ""
-        ).startswith("text/event-stream"):
-            events = []
-            for line in response.content.decode("utf8").splitlines():
-                if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
-                    events.append(json.loads(line[5:].strip()))
-            replies = [
-                x
-                for x in events
-                if x.get("id") == body["id"] and ("result" in x or "error" in x)
-            ]
-            if len(replies) != 1:
-                raise ValueError("incomplete MCP stream")
-            obj = replies[0]
-            (OUT / (attempt + op + ".json")).write_bytes(canonical(obj))
+        if response.status_code == 200 and "/mcp-servers/" in path:
+            from ai.mcp.transport import response as parse_rpc
+
+            obj = parse_rpc(response.content, body["id"])
+            with (OUT / (attempt + op + ".json")).open("xb") as file:
+                file.write(canonical(obj))
             return obj
         try:
             obj = response.json()
@@ -80,7 +70,7 @@ def evaluate(r, der, t, budget, attempt, *, analyst=True):
             list(obj.get("result", {})),
             flush=True,
         )
-        if response.ok:
+        if response.status_code == 200:
             (OUT / (attempt + op + ".json")).write_bytes(canonical(obj))
             return obj
         return {}

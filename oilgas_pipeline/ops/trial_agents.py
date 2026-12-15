@@ -54,6 +54,7 @@ def deploy(r, t, specs, attempt, existing=()):
                 print(name, version, r.cur.sfqid, flush=True)
         except sf.Error as e:
             print(name, safe_message(e), r.cur.sfqid, flush=True)
+            raise
     (OUT / (attempt + ".json")).write_text(json.dumps(result, indent=2))
     return result
 
@@ -67,6 +68,8 @@ def agents(t, **kw):
 
 
 def ask(r, t, budget, op, name, version, question, cap=95):
+    if not re.fullmatch("[A-Za-z0-9_-]{1,80}", op):
+        raise ValueError("operation")
     if not re.fullmatch(
         "VERSION[$][2-9][0-9]*|VERSION[$]1[0-9]+", version
     ) or not re.fullmatch("[A-Z0-9_]+", name):

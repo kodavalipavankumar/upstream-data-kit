@@ -27,6 +27,8 @@ class Snowflake:
             "Authorization": "Bearer " + self._token,
             "X-Snowflake-Authorization-Token-Type": "OAUTH",
         }
+        if "/mcp-servers/" in path:
+            headers["Accept"] = "application/json, text/event-stream"
         with requests.post(
             self.base + path,
             json=body,
@@ -44,7 +46,12 @@ class Snowflake:
             payload = res.raw.read(2000001, decode_content=True)
             if len(payload) > 2000000:
                 raise ValueError("oversize")
-            obj = json.loads(payload)
+            if "/mcp-servers/" in path:
+                from ai.mcp.transport import response
+
+                obj = response(payload, body["id"])
+            else:
+                obj = json.loads(payload)
             if not isinstance(obj, dict) or obj.get("error"):
                 raise ValueError("failed response")
             return obj
@@ -62,7 +69,11 @@ class Snowflake:
             body.update(thread_id=thread.id, parent_message_id=thread.parent)
         path = f"databases/{db}/schemas/{schema}/agents/{name}/versions/{quote(version)}:run"
         result = self.post(path, body)
-        if not result.get("content") or result.get("error_code"):
+        if (
+            not result.get("content")
+            or result.get("error_code")
+            or result.get("status", "completed") != "completed"
+        ):
             raise ValueError("incomplete agent result")
         return result
 

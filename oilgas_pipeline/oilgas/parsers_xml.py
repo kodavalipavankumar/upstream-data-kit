@@ -104,7 +104,9 @@ def run_ddr(task, ctx):
         npd_code = _alias(r, "wellboreAlias", "NPD code")
         norm = norm_wellbore(npd_code or name_bore)
         m = re.search(r"_(\d{4})_(\d{2})_(\d{2})$", stem)
-        twin = lambda folder, ext: rel.replace(XDT, folder)[: -4] + ext
+        def twin(folder, ext):
+            return rel.replace(XDT, folder)[: -4] + ext
+
         status, bore = r.find(NS + "statusInfo"), r.find(NS + "wellboreInfo")
         row = {"report_id": stem, "name_well": clean(r.findtext(NS + "nameWell")), "name_wellbore": name_bore, "wellbore_norm": norm, "npd_wellbore_code_alias": npd_code, "npd_wellbore_number_alias": _alias(r, "wellboreAlias", "NPD number"), "report_period_start_raw": clean(r.findtext(NS + "dTimStart")), "report_period_end_raw": clean(r.findtext(NS + "dTimEnd")), "report_date": dt.date(int(m[1]), int(m[2]), int(m[3])) if m else None, "version_kind": clean(r.findtext(NS + "versionKind")), "create_date_raw": clean(r.findtext(NS + "createDate")), "xml_rel_path": rel}
         row["report_period_start_utc"], row["report_period_end_utc"] = _ts(ctx, rel, row["report_period_start_raw"]), _ts(ctx, rel, row["report_period_end_raw"])

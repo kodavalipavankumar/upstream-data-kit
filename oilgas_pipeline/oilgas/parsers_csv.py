@@ -107,8 +107,10 @@ def run_fracfocus(task, ctx):
         name = os.path.basename(rel)
         kind = "list" if name.startswith("DisclosureList") else "water" if name.startswith("WaterSource") else "registry"
         for batch, start in stream_strings(ctx, rel):
-            c = lambda n: batch.column(n)
-            num = lambda n: numeric(c(n), ctx, rel, n, start)
+            c = batch.column
+            def num(n):
+                return numeric(c(n), ctx, rel, n, start)
+
             n = batch.num_rows
             common = {"source_rel_path": pa.repeat(pa.scalar(rel), n), "source_record_no": _rec_nos(n, start)}
             if kind == "water":
@@ -156,10 +158,12 @@ def run_nlog(task, ctx):
     for rel in task["files"]:
         stem = re.sub(r"_\d{8}\.csv$", "", os.path.basename(rel))
         published = dt.datetime.strptime(re.search(r"_(\d{8})\.csv$", rel)[1], "%Y%m%d").date()
-        nlog_date = lambda s: _nlog_date(s, published)  # noqa: E731
+        def nlog_date(s):
+            return _nlog_date(s, published)
+
         for batch, start in stream_strings(ctx, rel, delimiter=";"):
             n = batch.num_rows
-            c = lambda name: batch.column(name)
+            c = batch.column
             common = {"source_rel_path": pa.repeat(pa.scalar(rel), n), "source_record_no": _rec_nos(n, start)}
             if stem in NLOG_SPECS:
                 table, _grain, spec = NLOG_SPECS[stem]

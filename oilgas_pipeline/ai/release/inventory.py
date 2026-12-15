@@ -13,6 +13,13 @@ def inventory(path, target, release):
     if results["metadata"]["invocation_id"] != manifest["metadata"]["invocation_id"]:
         raise ValueError("different dbt invocations")
     verify(manifest, target, "_" + release)
+    args = results.get("args", {})
+    if (
+        args.get("target") != target
+        or args.get("vars", {}).get("release_id") != release
+        or args.get("which") != "build"
+    ):
+        raise ValueError("dbt invocation scope")
     executed = {}
     for x in results["results"]:
         key = x["unique_id"]
@@ -53,4 +60,5 @@ def inventory(path, target, release):
         "results": sha(root / "run_results.json"),
         "dbt": manifest["metadata"]["dbt_version"],
         "nodes": nodes,
+        "vars": args["vars"],
     }

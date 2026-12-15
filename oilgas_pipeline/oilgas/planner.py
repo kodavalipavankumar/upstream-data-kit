@@ -178,7 +178,9 @@ def build_tasks(files: list[dict], cfg: dict) -> tuple[list[dict], list[dict]]:
         if f["parser"]:
             by_parser[f["parser"]].append(f)
     tasks: list[dict] = []
-    add = lambda parser, slug, members, params=None: tasks.append({"task_id": f"{parser}__{slug}", "parser": parser, "files": [m["rel_path"] for m in members], "params": params or {}, "members": members})
+    def add(parser, slug, members, params=None):
+        return tasks.append({"task_id": f"{parser}__{slug}", "parser": parser, "files": [m["rel_path"] for m in members], "params": params or {}, "members": members})
+
     for f in by_parser["fracfocus"]:
         add("fracfocus", _slug(os.path.basename(f["rel_path"])), [f])
     for f in by_parser["volve_production"]:

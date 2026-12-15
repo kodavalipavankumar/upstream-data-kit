@@ -10,6 +10,12 @@ with hits as (
     except select doc_id from hits
 )
 select doc_id from missing
+union all select 'empty approved corpus' where not exists (select 1 from hits)
+union all select a.doc_id from {{ source('review','APPROVED_REVISIONS') }} a
+where release_id='{{ var("release_id","") }}' and status='APPROVED' and effective_date<={{ snapshot_date() }}
+and (nullif(trim(a.reviewer),'') is null or nullif(trim(a.title),'') is null
+     or nullif(trim(a.publisher),'') is null or nullif(trim(a.license_note),'') is null
+     or not exists (select 1 from {{ ref('approved_document_revisions') }} r where r.doc_id=a.doc_id and r.revision_id=a.revision_id))
 union all
 select doc_id from hits where chunk_id is null or location is null or scope_name<>expected
 union all

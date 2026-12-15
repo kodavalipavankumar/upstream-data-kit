@@ -17,7 +17,9 @@ class VerifiedQuery:
     request: str
 
 
-def parse_agent(obj, *, target, role, request, allowed, verify_query):
+def parse_agent(
+    obj, *, target, role, request, allowed, verify_query, verify_child=None
+):
     if isinstance(obj, str):
         if len(obj.encode()) > 2_000_000:
             raise ValueError("oversized")
@@ -27,6 +29,7 @@ def parse_agent(obj, *, target, role, request, allowed, verify_query):
         or obj.get("warnings")
         or obj.get("error")
         or obj.get("error_code")
+        or obj.get("status", "completed") != "completed"
     ):
         raise ValueError("incomplete run")
     content = obj.get("content")
@@ -40,7 +43,7 @@ def parse_agent(obj, *, target, role, request, allowed, verify_query):
         if not isinstance(block, dict):
             raise ValueError("block")
         kind = block.get("type")
-        if kind in {"text", "thinking", "chart", "table", "map"}:
+        if kind in {"text", "thinking", "chart", "table", "map", "suggested_queries"}:
             continue
         if kind not in {"tool_use", "tool_result"} or not isinstance(
             block.get(kind), dict
@@ -66,7 +69,7 @@ def parse_agent(obj, *, target, role, request, allowed, verify_query):
             ):
                 raise ValueError("invalid call")
             seen.add(key)
-            waiting[key] = len(tools)
+            waiting[key] = (len(tools), part["input"])
             tools.append(
                 dict(
                     name=name,
@@ -76,7 +79,7 @@ def parse_agent(obj, *, target, role, request, allowed, verify_query):
                 )
             )
             continue
-        index = waiting.pop(key, None)
+        index, inputs = waiting.pop(key, (None, None))
         if (
             index is None
             or tools[index]["name"] != name
@@ -87,6 +90,52 @@ def parse_agent(obj, *, target, role, request, allowed, verify_query):
         if not isinstance(parts, list) or not parts:
             raise ValueError("missing result")
         tools[index]["result_hash"] = digest(parts)
+        if allowed[name] == "agent_router":
+            child = inputs.get("subagent_name", "")
+            if not re.fullmatch(re.escape(target.ai) + r"\.[A-Z0-9_]+_AGENT", child):
+                raise PermissionError("foreign route")
+            (payload,) = [p["json"] for p in parts if p.get("type") == "json"]
+            if (
+                payload.get("subagent_name") != child
+                or not payload.get("request_id")
+                or not verify_child
+            ):
+                raise ValueError("unverified routed call")
+            proof = verify_child(child, payload["request_id"])
+            if (
+                not proof
+                or proof["role"] != role
+                or proof["request"] != payload["request_id"]
+                or proof["release"] != target.release
+                or proof["environment"] != target.env
+                or not proof["tools"]
+                or proof["agent"] != child
+                or proof["version"] != proof["default"]
+                or not re.fullmatch(r"VERSION\$(?:[2-9]|[1-9]\d+)", proof["version"])
+            ):
+                raise PermissionError("child binding")
+            reported = [x["query_id"] for x in payload.get("sql_sources", [])]
+            verified = [q for x in proof["tools"] for q in x["queries"]]
+            if sorted(reported) != sorted(q["id"] for q in verified) or len(
+                set(reported)
+            ) != len(reported):
+                raise ValueError("child SQL disagreement")
+            if any(x["kind"] == "agent_router" for x in proof["tools"]):
+                raise ValueError("nested router")
+            if (
+                any(
+                    x["name"] == "system_execute_sql"
+                    for x in payload.get("tool_uses", [])
+                )
+                and not verified
+            ):
+                raise ValueError("child SQL absent")
+            tools[index].update(
+                child=child,
+                version=proof["version"],
+                queries=verified,
+                child_trace=digest(proof),
+            )
         for item in parts:
             if not isinstance(item, dict):
                 raise ValueError("invalid result")
@@ -144,7 +193,10 @@ def parse_agent(obj, *, target, role, request, allowed, verify_query):
                     data=expected.rows_hash,
                 )
             )
-        if allowed[name] == "system_execute_sql" and not tools[index]["queries"]:
+        if (
+            allowed[name] in {"system_execute_sql", "cortex_analyst_text_to_sql"}
+            and not tools[index]["queries"]
+        ):
             raise ValueError("query proof absent")
     if waiting or not tools:
         raise ValueError("incomplete calls")

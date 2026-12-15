@@ -46,7 +46,7 @@ def token():
 
 
 def main():
-    t = Target("DEV", "R0001")
+    t = Target("DEV", os.environ["RELEASE_ID"])
     account = os.environ["SNOWFLAKE_ACCOUNT"]
     docs = project(t)
     args = dict(
@@ -81,12 +81,15 @@ def main():
         else:
             raise PermissionError("unexpected access")
         for _ in range(12):
-            if c.execute("show warehouses like 'OILGAS_DEV_QUERY_WH'").fetchone()[1] == "STARTED":
+            if (
+                c.execute("show warehouses like 'OILGAS_DEV_QUERY_WH'").fetchone()[1]
+                == "STARTED"
+            ):
                 break
             time.sleep(3)
         else:
             raise TimeoutError("comparison warehouse not open")
-        sqlschema = t.db + ".SQLJOB_R0001"
+        sqlschema = t.db + ".SQLJOB_" + t.release
         definitions = [views(t)[key] for key in ("SV01", "SV06")]
         for v in definitions:
             name = v["name"].split(".")[-1]
@@ -102,7 +105,7 @@ def main():
                 account="{{ env_var('DBT_ENV_SECRET_SERVER') }}",
                 role=ROLE,
                 user=ROLE + "_SVC",
-                schema="DBTJOB_R0001",
+                schema="DBTJOB_" + t.release,
                 authenticator="workload_identity",
                 workload_identity_provider="OIDC",
                 token="{{ env_var('DBT_ENV_SECRET_JOB') }}",
@@ -147,7 +150,7 @@ def main():
             hashes = []
             for path in ("SQLJOB", "DBTJOB"):
                 rows = c.execute(
-                    query.replace(t.ai + ".", t.db + "." + path + "_R0001.")
+                    query.replace(t.ai + ".", t.db + "." + path + "_" + t.release + ".")
                     + " order by all"
                 ).fetchall()
                 hashes.append(digest(rows))

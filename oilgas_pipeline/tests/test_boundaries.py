@@ -129,6 +129,8 @@ class Boundaries(unittest.TestCase):
             )
         ]
 
+        fixture = '{"status":"completed","content":[{"type":"text","text":"fixture"}]}'
+
         class Client:
             target = Target("DEV", "R0001")
 
@@ -136,11 +138,11 @@ class Boundaries(unittest.TestCase):
                 if request["method"] == "tools/list":
                     result = dict(tools=tools)
                 else:
-                    result = {"content": [{"type": "text", "text": "fixture"}]}
+                    result = {"content": [{"type": "text", "text": fixture}]}
                 return dict(jsonrpc="2.0", id=request["id"], result=result)
 
         self.assertEqual(
-            ask_managed(Client(), digest(tools), "coverage")[0]["text"], "fixture"
+            ask_managed(Client(), digest(tools), "coverage")[0]["text"], fixture
         )
         old = digest(tools)
         tools.append({"name": "write"})

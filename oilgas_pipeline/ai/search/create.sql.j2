@@ -5,5 +5,5 @@ CREATE CORTEX SEARCH SERVICE {{ fqn }}
   TARGET_LAG = '12 hours'
   EMBEDDING_MODEL = '{{ embedding }}'
   AS SELECT *, concat_ws(' | ', title, 'document=' || doc_id, 'revision=' || revision_id,
-        'location=' || location, 'sha256=' || content_hash) AS CITATION_TITLE
+        'location=' || location, 'sha256=' || content_hash, 'chunk=' || chunk_id) AS CITATION_TITLE
   FROM {{ source }};

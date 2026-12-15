@@ -213,6 +213,10 @@ class Corpus:
         if (
             release != self.release
             or self.scope not in grants
+            or self.id in self.revoked
+            or any(
+                c.id in self.revoked for chunks in self.chunks.values() for c in chunks
+            )
             or any(
                 {r.id, r.sha256, r.doc} & self.revoked for r in self.members.values()
             )
@@ -315,6 +319,10 @@ class Resolver:
         if not 1 <= len(phrases) <= POLICY["max_terms"]:
             raise ValueError("term cap")
         result = []
+        if not isinstance(phrases, (list, tuple)) or any(
+            not isinstance(p, str) or not p.strip() for p in phrases
+        ):
+            raise ValueError("invalid phrase")
         for phrase in phrases:
             matches = [
                 x
@@ -330,6 +338,8 @@ class Resolver:
             if len(matches) != 1:
                 raise ValueError("clarify term")
             t = matches[0]
+            if any(x["term_id"] == t["term_id"] for x in result):
+                raise ValueError("duplicate term")
             if t["role_scope"] not in grants:
                 raise PermissionError("role")
             result.append(

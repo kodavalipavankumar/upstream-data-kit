@@ -37,8 +37,8 @@ resolve_approved_term:
   description: Exact approved domain term and metric binding. Clarify zero or multiple results
   args: {term: string, domain_name: string}
   query: |
-    select term_id,definition,revision,logical_resource_id,field,grain,units from {{ knowledge }}.glossary
-    where domain=:domain_name and (lower(trim(:term)) in (lower(term_id),lower(label))
+    select term_id,definition,revision,logical_resource_id,field,grain,units,source,role_scope from {{ knowledge }}.glossary
+    where role_scope='structured' and domain=:domain_name and (lower(trim(:term)) in (lower(term_id),lower(label))
     or array_contains(lower(trim(:term))::variant,split(lower(synonyms),'|'))) order by term_id limit 4
 get_report_evidence:
   description: Approved Volve report evidence with exact page and revision. Verify original before quoting

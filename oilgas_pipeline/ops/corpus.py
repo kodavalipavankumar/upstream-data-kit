@@ -72,14 +72,41 @@ def corpus(source):
     return entries
 
 
-def register(r, t, source):
-    if r.role != "OILGAS_DEV_AUTHOR" or t.env != "DEV":
-        raise PermissionError("DEV review only")
-    rows = corpus(source)
+def register(r, t, source, *, review=None, approved=None):
+    """The existing DEV lab may seed its notes. PROD imports only an independent release review."""
+    from datetime import date
+
+    entries = corpus(source)
+    if t.env == "PROD":
+        if r.role != "OILGAS_RELEASE_OWNER" or not review or digest(review) != approved:
+            raise PermissionError("protected review required")
+    elif r.role != "OILGAS_DEV_AUTHOR":
+        raise PermissionError("DEV review")
+    if review is not None:
+        if (
+            review["environment"] != t.env
+            or review["release"] != t.release
+            or review["source"] != source
+            or review["corpus"] != digest(entries)
+            or set(review["decisions"]) != {x["doc"] for x in entries}
+        ):
+            raise ValueError("misbound review")
+        for item in review["decisions"].values():
+            if item["status"] != "APPROVED" or not all(
+                item[k].strip()
+                for k in ("reviewer", "title", "publisher", "license", "reason")
+            ):
+                raise ValueError("unreviewed publication")
+            date.fromisoformat(item["effective"])
     prefix = t.db + ".KNOWLEDGE."
     r.sql("begin")
     try:
-        for x in rows:
+        if r.sql(
+            "select count(*) from " + prefix + "APPROVED_REVISIONS where release_id=%s",
+            params=(t.release,),
+        ).fetchone()[0]:
+            raise ValueError("immutable review already exists")
+        for x in entries:
             doc = x["doc"]
             args = (
                 doc,
@@ -92,25 +119,25 @@ def register(r, t, source):
             insert = (
                 "insert into " + prefix + "APPROVED_REVISIONS select %s,%s,%s,%s,%s,%s,"
             )
-            if doc in NOTES:
-                text = NOTES[doc][2]
+            if review:
+                item = review["decisions"][doc]
+                result = r.sql(
+                    insert + "%s,%s,%s,%s,'APPROVED',to_date(%s),%s",
+                    params=(
+                        *args,
+                        item["title"],
+                        item["publisher"],
+                        item["license"],
+                        t.release,
+                        item["effective"],
+                        item["reviewer"],
+                    ),
+                )
+            elif doc in NOTES:
                 result = r.sql(
                     insert
                     + "%s,'Personal lab','Self-authored',%s,'APPROVED',date '2026-12-14',current_role()",
                     params=(*args, x["title"], t.release),
-                )
-                if result.rowcount != 1:
-                    raise ValueError("revision")
-                r.sql(
-                    "insert into "
-                    + prefix
-                    + "REFERENCE_CHUNKS select %s,%s,%s,1,'paragraph 1',0,%s",
-                    params=(
-                        x["revision"],
-                        x["content_hash"],
-                        digest([doc, text]),
-                        text,
-                    ),
                 )
             else:
                 result = r.sql(
@@ -120,25 +147,76 @@ def register(r, t, source):
                   where d.doc_id=%s and d.sha256=%s and d.preferred_for_retrieval""",
                     params=(*args, t.release, doc, x["content_hash"]),
                 )
-                if result.rowcount != 1:
-                    raise ValueError("original identity")
+            if result.rowcount != 1:
+                raise ValueError("revision identity")
+            if doc in NOTES:
+                text = NOTES[doc][2]
+                values = (
+                    x["revision"],
+                    x["content_hash"],
+                    digest([doc, text]),
+                    1,
+                    "paragraph 1",
+                    0,
+                    text,
+                )
+                existing = r.sql(
+                    "select revision_id,content_hash,chunk_id,page_number,location,chunk_index,chunk_text from "
+                    + prefix
+                    + "REFERENCE_CHUNKS where revision_id=%s and content_hash=%s",
+                    params=values[:2],
+                ).fetchall()
+                if existing and existing != [values]:
+                    raise ValueError("reference chunk drift")
+                if not existing:
+                    r.sql(
+                        "insert into "
+                        + prefix
+                        + "REFERENCE_CHUNKS select %s,%s,%s,%s,%s,%s,%s",
+                        params=values,
+                    )
         r.sql("commit")
     except Exception:
         r.sql("rollback")
         raise
-    (OUT / (t.env + t.release + "-corpus.json")).write_bytes(canonical(rows))
-    print("corpus", len(rows), digest(rows))
+    with (OUT / (t.env + t.release + "-corpus.json")).open("xb") as f:
+        f.write(canonical(entries))
+    print("corpus", len(entries), digest(entries))
+    return entries
 
 
-def upload(r, t, source):
-    if t.env != "DEV" or r.role != "OILGAS_DEV_CI":
-        raise PermissionError("DEV originals")
+def upload(r, t, source, *, approved=None):
+    writer = "OILGAS_DEV_CI" if t.env == "DEV" else "OILGAS_PROD_DEPLOY"
+    if r.role != writer:
+        raise PermissionError("candidate originals")
+    entries = corpus(source)
+    if t.env == "PROD" or approved is not None:
+        if digest(entries) != approved:
+            raise ValueError("corpus not approved for release")
+        rows = r.sql(
+            f"""select doc_id,revision_id,content_hash,stage_path,scope_name,domain
+            from {t.db}.KNOWLEDGE.APPROVED_REVISIONS where release_id=%s and status='APPROVED'
+            and nullif(trim(reviewer),'') is not null""",
+            params=(t.release,),
+        ).fetchall()
+        if sorted(rows) != sorted(
+            (
+                e["doc"],
+                e["revision"],
+                e["content_hash"],
+                e["address"],
+                e["scope"],
+                e["domain"],
+            )
+            for e in entries
+        ):
+            raise ValueError("current release membership")
     docs = json.loads((OUTPUT / "snapshots" / (source + ".json")).read_bytes())[
         "documents"
     ]
     stage = "@" + t.ai + ".ORIGINALS"
     r.sql(f"create stage if not exists {stage[1:]} encryption=(type='SNOWFLAKE_SSE')")
-    for x in corpus(source):
+    for x in entries:
         doc = x["doc"]
         with tempfile.TemporaryDirectory() as tmp:
             local = Path(tmp) / Path(x["address"]).name
@@ -159,4 +237,6 @@ def upload(r, t, source):
             ).fetchall()
             if sha(download / local.name) != x["content_hash"]:
                 raise ValueError("staged object")
-    print("verified originals", len(r.rows(f"list {stage}/")))
+    if len(r.rows(f"list {stage}/")) != len(entries):
+        raise ValueError("unexpected staged object")
+    print("verified originals", len(entries))

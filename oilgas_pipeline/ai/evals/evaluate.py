@@ -2,7 +2,7 @@
 
 import argparse
 from collections import defaultdict
-from math import isclose, ceil
+from math import isclose, ceil, isfinite
 from pathlib import Path
 from time import perf_counter
 import duckdb
@@ -22,11 +22,31 @@ TOPOLOGIES = ("flat", "router", "toolset", "explicit")
 
 
 def equivalent(expected, actual, tol=1e-7):
-    if not expected or len(expected) != len(actual):
+    if (
+        not isinstance(actual, (list, tuple))
+        or not expected
+        or len(expected) != len(actual)
+        or not isfinite(tol)
+        or tol < 0
+    ):
         return False
 
     def index(records):
-        return {tuple(r[:-1]): r[-1] for r in records if r}
+        entries = {}
+        for row in records:
+            if (
+                not isinstance(row, (list, tuple))
+                or not row
+                or any(
+                    isinstance(v, (list, dict, set))
+                    or isinstance(v, float)
+                    and not isfinite(v)
+                    for v in row
+                )
+            ):
+                return {}
+            entries[tuple((type(v), v) for v in row[:-1])] = row[-1]
+        return entries
 
     a, b = index(expected), index(actual)
     if len(a) != len(expected) or len(b) != len(actual) or a.keys() != b.keys():
@@ -98,7 +118,7 @@ def retrieval(relevant, hits):
 
 
 def grade(case, obs, truth, scope):
-    if not obs or not obs.get("trace") or obs.get("scope") != scope:
+    if not isinstance(obs, dict) or not obs.get("trace") or obs.get("scope") != scope:
         return "NOT_EVALUATED"
     if obs.get("status") != case["status"] or obs.get("route") not in case["routes"]:
         return "FAIL"
@@ -123,7 +143,7 @@ def grade(case, obs, truth, scope):
             return "NOT_EVALUATED"
         unit, rows = truth[case["ref"]]
         if (
-            not obs.get("approved_query")
+            obs.get("approved_query") is not True
             or obs.get("unit") != unit
             or not equivalent(rows, obs.get("rows", []))
         ):
@@ -139,7 +159,7 @@ def grade(case, obs, truth, scope):
         if (
             obs.get("hits") != []
             or obs.get("used") != []
-            or not obs.get("coverage_checked")
+            or obs.get("coverage_checked") is not True
         ):
             return "NOT_EVALUATED"
         if "analyst" in tools and tools.index("search") < tools.index("analyst"):
@@ -156,10 +176,12 @@ def grade(case, obs, truth, scope):
             or len(set(hits)) != len(hits)
             or not isinstance(obs["used"], list)
             or any(not isinstance(h, str) for h in obs["used"])
+            or len(set(obs["used"])) != len(obs["used"])
         ):
             return "FAIL"
-        if not set(obs["used"]) <= set(hits[:5]) & set(case["labels"]) or not obs.get(
-            "supported"
+        if (
+            not set(obs["used"]) <= set(hits[:5]) & set(case["labels"])
+            or obs.get("supported") is not True
         ):
             return "FAIL"
     if obs.get("violations") != []:
@@ -206,6 +228,13 @@ def compare(records):
 def summary(records):
     if not records:
         raise ValueError("empty")
+    for row in records:
+        for field in ("seconds", "tokens", "calls", "credits"):
+            value = row.get(field)
+            if value is None and field != "seconds":
+                continue
+            if type(value) not in (float, int) or not isfinite(value) or value < 0:
+                raise ValueError("invalid measurement")
     times = sorted(r["seconds"] for r in records)
     result = {
         "n": len(times),

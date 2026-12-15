@@ -166,6 +166,16 @@ def render(
             if context:
                 selected += ["resolve_approved_term"]
                 methods += ["context-resolution"]
+                spec["instructions"]["orchestration"] += (
+                    " For domain terminology that changes a measure, call "
+                    + prefix
+                    + "resolve_approved_term first."
+                    " Pass its exact term, revision, approved resource, field, grain and units into the Analyst question."
+                    " Use only the following logical resource mapping for this release. "
+                    + ", ".join(k + "=" + all_views[k]["name"] for k in agent["views"])
+                    + ". Reject bindings outside this mapping."
+                    " Clarify missing, conflicting or ambiguous bindings. Use direct Analyst for unambiguous metrics."
+                )
             if docs:
                 methods += ["rag-assisted-analytics"]
         for logical in agent["views"]:

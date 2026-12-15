@@ -85,6 +85,46 @@ class Guardrails(TestCase):
                 self.assertIn("DISABLED=TRUE", s)
                 self.assertIn("DEFAULT_SECONDARY_ROLES=()", s)
 
+    def test_isolated_restore(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import json
+        from ai.release.snapshot import sha
+        from ops.preflight import restored_bronze
+
+        m = Meta()
+        dbs = m.responses["show databases like 'OILGAS%'"]
+        dbs.remove({"name": "OILGAS_SILVER"})
+        for env in ("DEV", "PROD"):
+            db = "OILGAS_SILVER_" + env
+            dbs.append({"name": db})
+            m.responses["show grants on database " + db] = [
+                dict(privilege="OWNERSHIP", grantee_name="ACCOUNTADMIN")
+            ]
+            for layer in ("SILVER", "GOLD"):
+                m.responses["show schemas in database OILGAS_" + layer + "_" + env] = [
+                    dict(name=n) for n in ("INFORMATION_SCHEMA", "PUBLIC")
+                ]
+        self.assertEqual(check(m)["managed_roles"], 0)
+        with TemporaryDirectory() as td, patch("ai.release.snapshot.OUTPUT", Path(td)):
+            path = Path(td) / "snapshots" / "input.json"
+            path.parent.mkdir()
+            raw = json.dumps(dict(files={"D.T": {"rows": 7}}, excluded=[])).encode()
+            path.write_bytes(raw)
+            checksum = sha(path)
+            path.with_name(checksum + ".json").write_bytes(raw)
+            with self.assertRaises(PermissionError):
+                restored_bronze(m, checksum)
+            m.responses["show tables in database OILGAS_BRONZE"] = [
+                dict(schema_name="D", name="T", rows=7)
+            ]
+            restored_bronze(m, checksum)
+            m.responses["show schemas in database OILGAS_SILVER_PROD"].append(
+                dict(name="UNKNOWN")
+            )
+            with self.assertRaises(PermissionError):
+                check(m)
+
     def test_distinct_roles(self):
         m = Meta()
         m.responses["show roles like 'OILGAS%'"] = [

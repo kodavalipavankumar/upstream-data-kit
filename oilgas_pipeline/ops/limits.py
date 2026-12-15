@@ -50,9 +50,20 @@ class Budget:
         db.execute(
             "create table if not exists metered_windows (cutoff integer primary key, original integer, estimate integer, evidence text)"
         )
-        mark = db.execute("select original, estimate from metered_windows").fetchone()
-        if mark:
-            totals["warehouse"] -= mark[0] - mark[1]
+        marks = db.execute(
+            "select cutoff,original,estimate,evidence from metered_windows order by cutoff"
+        ).fetchall()
+        if marks:
+            if len(marks) != 1:
+                raise ValueError("overlapping settlements")
+            cutoff, original, estimate, evidence = marks[0]
+            covered = db.execute(
+                "select sum(amount) from reservations where rowid<=? and category='warehouse'",
+                (cutoff,),
+            ).fetchone()[0]
+            if not evidence or original != covered or not 0 < estimate <= original:
+                raise ValueError("invalid settlement")
+            totals["warehouse"] -= original - estimate
             caps = {
                 "warehouse": 1450,
                 "inference": 2220,
@@ -70,30 +81,46 @@ class Budget:
             totals, _ = self.exposure(db)
             if db.execute("select count(*) from metered_windows").fetchone()[0]:
                 raise ValueError("trial windows already settled")
-            if totals.get("warehouse") != 1968:
-                raise PermissionError("unrecognized trial checkpoint")
+            reserved = totals.get("warehouse", 0)
+            if reserved <= 0:
+                raise PermissionError("no warehouse time to settle")
             wh = [
                 w
                 for w in r.rows("show warehouses")
                 if w.get("resource_monitor") == "OILGAS_V3_LIMIT"
             ]
-            if len(wh) != 4 or any(
-                w["state"] != "SUSPENDED" or str(w["auto_resume"]).lower() != "false"
-                for w in wh
+            from ops.preflight import WAREHOUSES
+            from ops.session import SERVICES
+
+            if (
+                {w.get("name") for w in wh} != WAREHOUSES
+                or len(wh) != 4
+                or any(
+                    w["state"] != "SUSPENDED"
+                    or str(w["auto_resume"]).lower() != "false"
+                    for w in wh
+                )
             ):
                 raise PermissionError("compute active")
-            if any(
-                str(u["disabled"]).lower() != "true"
-                for u in r.rows("show users like 'OILGAS%'")
-            ):
+            users = r.rows("show users like 'OILGAS%'")
+            if {u["name"] for u in users} != {
+                "OILGAS_" + s + "_SVC" for s in SERVICES
+            } or any(str(u["disabled"]).lower() != "true" for u in users):
                 raise PermissionError("active service")
             usage = Decimal(check_monitor(r)["used_credits"])
-            if usage > Decimal("0.65") or usage < Decimal("0.57"):
-                raise PermissionError("monitor outside reviewed window")
-            # Carry at least a quarter credit of additional compute exposure plus global headroom.
+            from decimal import ROUND_CEILING
+
+            if not usage.is_finite() or usage < 0:
+                raise PermissionError("monitor amount")
+            estimate = max(
+                900, int((usage * 1000).to_integral_value(rounding=ROUND_CEILING)) + 330
+            )
+            if estimate >= reserved:
+                raise PermissionError("no unused reservation")
+            # Retain the historical 0.330 compute margin in addition to global headroom.
             db.execute(
-                "insert into metered_windows select max(rowid),1968,900,? from reservations",
-                (r.cur.sfqid,),
+                "insert into metered_windows select max(rowid),?,?,? from reservations",
+                (reserved, estimate, r.cur.sfqid),
             )
 
     def reserve(self, operation, category, amount):
