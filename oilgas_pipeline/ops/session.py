@@ -25,6 +25,7 @@ ROLES = (
     "SECURITY_ADMIN",
     "DEV_VALIDATOR",
     "GIT_SYNC",
+    "DEV_COMPARE",
     "COST_READER",
 )
 SERVICES = (
@@ -36,6 +37,7 @@ SERVICES = (
     "DOCS_ONLY",
     "DEV_VALIDATOR",
     "GIT_SYNC",
+    "DEV_COMPARE",
 )
 
 

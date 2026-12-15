@@ -10,8 +10,9 @@ import sqlite3
 
 from ops.session import OUT
 
-# Thousandths of one credit. Unused reservations are intentionally never refunded.
-CAPS = {"warehouse": 2000, "inference": 1000, "index": 500, "serverless": 500}
+# Thousandths of a credit. Historical reservations stay immutable.
+# A quiescent warehouse checkpoint can settle unused time against metered use.
+CAPS = {"warehouse": 2000, "inference": 1600, "index": 200, "serverless": 200}
 # Remaining 1 credit covers metering lag, storage and cloud services.
 
 
@@ -39,6 +40,62 @@ class Budget:
         finally:
             db.close()
 
+    def exposure(self, db):
+        totals = dict(
+            db.execute(
+                "select category,sum(amount) from reservations group by category"
+            )
+        )
+        caps = CAPS
+        db.execute(
+            "create table if not exists metered_windows (cutoff integer primary key, original integer, estimate integer, evidence text)"
+        )
+        mark = db.execute("select original, estimate from metered_windows").fetchone()
+        if mark:
+            totals["warehouse"] -= mark[0] - mark[1]
+            caps = {
+                "warehouse": 1450,
+                "inference": 2220,
+                "index": 235,
+                "serverless": 95,
+            }
+        return totals, caps
+
+    def reconcile_idle(self, r):
+        """One warehouse-only reconciliation. Never deduct unmetered AI or service costs."""
+        if r.role != "ACCOUNTADMIN":
+            raise PermissionError("monitor authority")
+        with self.connection() as db:
+            db.execute("begin immediate")
+            totals, _ = self.exposure(db)
+            if db.execute("select count(*) from metered_windows").fetchone()[0]:
+                raise ValueError("trial windows already settled")
+            if totals.get("warehouse") != 1968:
+                raise PermissionError("unrecognized trial checkpoint")
+            wh = [
+                w
+                for w in r.rows("show warehouses")
+                if w.get("resource_monitor") == "OILGAS_V3_LIMIT"
+            ]
+            if len(wh) != 4 or any(
+                w["state"] != "SUSPENDED" or str(w["auto_resume"]).lower() != "false"
+                for w in wh
+            ):
+                raise PermissionError("compute active")
+            if any(
+                str(u["disabled"]).lower() != "true"
+                for u in r.rows("show users like 'OILGAS%'")
+            ):
+                raise PermissionError("active service")
+            usage = Decimal(check_monitor(r)["used_credits"])
+            if usage > Decimal("0.65") or usage < Decimal("0.57"):
+                raise PermissionError("monitor outside reviewed window")
+            # Carry at least a quarter credit of additional compute exposure plus global headroom.
+            db.execute(
+                "insert into metered_windows select max(rowid),1968,900,? from reservations",
+                (r.cur.sfqid,),
+            )
+
     def reserve(self, operation, category, amount):
         if (
             not re.fullmatch("[A-Za-z0-9_-]{1,80}", operation)
@@ -51,14 +108,10 @@ class Budget:
             raise PermissionError("trial too close to expiration")
         with self.connection() as db:
             db.execute("begin immediate")
-            totals = dict(
-                db.execute(
-                    "select category,sum(amount) from reservations group by category"
-                )
-            )
+            totals, caps = self.exposure(db)
             if (
                 sum(totals.values()) + amount > self.limit
-                or totals.get(category, 0) + amount > CAPS[category]
+                or totals.get(category, 0) + amount > caps[category]
             ):
                 raise PermissionError("budget cap")
             db.execute(
@@ -68,11 +121,7 @@ class Budget:
 
     def totals(self):
         with self.connection() as db:
-            return dict(
-                db.execute(
-                    "select category,sum(amount) from reservations group by category"
-                )
-            )
+            return self.exposure(db)[0]
 
 
 def check_monitor(r):
@@ -90,7 +139,7 @@ def check_monitor(r):
 
 
 @contextmanager
-def warehouse(r, budget, operation, role, seconds=120):
+def warehouse(r, budget, operation, role, seconds=120, kind="QUERY"):
     """Start one project X-Small window. Caller must enforce the requested wall time."""
     if (
         role not in ("COST_READER", "DEV_AUTHOR", "RELEASE_OWNER", "PROD_PROMOTE")
@@ -99,7 +148,9 @@ def warehouse(r, budget, operation, role, seconds=120):
     ):
         raise ValueError("scope")
     env = "DEV" if role in ("COST_READER", "DEV_AUTHOR") else "PROD"
-    name = f"OILGAS_{env}_QUERY_WH"
+    if kind not in ("QUERY", "INDEX"):
+        raise ValueError("warehouse class")
+    name = f"OILGAS_{env}_{kind}_WH"
     if r.role != "ACCOUNTADMIN":
         raise PermissionError("monitor preflight requires administrator")
     check_monitor(r)

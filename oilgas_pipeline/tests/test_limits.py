@@ -58,7 +58,7 @@ class Limits(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             b.reserve("attempt", "inference", 100)
         with self.assertRaises(PermissionError):
-            b.reserve("attempt2", "inference", 901)
+            b.reserve("attempt2", "inference", 1501)
         self.assertEqual(b.totals(), {"inference": 100})
 
     def test_expiry_and_cap(self):
