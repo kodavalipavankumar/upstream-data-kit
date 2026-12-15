@@ -9,8 +9,9 @@ from hashlib import sha256
 from threading import Lock
 from time import monotonic
 from typing import Callable
+from ai.orchestration.passages import Passage
 from ai.orchestration.explicit import answer, Evidence, ALLOWED
-from ai.orchestration.planning import CortexPlanner
+from ai.orchestration.planning import CortexPlanner, validate_plan
 from ai.ci.semantic import views
 from ai.ci.render import read
 from ai.release.snapshot import digest
@@ -30,6 +31,7 @@ class Measurement:
     period: tuple = ()
     well: str = ""
     filing: str = ""
+    identity: tuple[tuple[str, str], ...] = ()
 
 
 def extract_sql(run, target, agent, response):
@@ -190,6 +192,14 @@ class Investigation:
         if not contracts or not contracts.keys() <= ALLOWED:
             raise PermissionError("specialist")
         for k, c in contracts.items():
+            if isinstance(c, Passage):
+                if (
+                    k != "DOCUMENTS_AGENT"
+                    or "VOLVE_AGENT" not in contracts
+                    or self.t.env != "DEV"
+                ):
+                    raise PermissionError("unscoped report")
+                continue
             if c.view not in read("agents/registry.yaml")[k][
                 "views"
             ] or not re.fullmatch("[A-Z][A-Z0-9_]*", c.field):
@@ -203,19 +213,28 @@ class Investigation:
                     raise PermissionError("pin")
                 endpoint = self.t.ai + "." + self.prefix + name + "!" + pin
                 c = contracts[name]
-                view = views(self.t)[c.view]["name"]
-                text = (
-                    prompt
-                    + "\nYour assigned measurement only. Use "
-                    + view
-                    + " and execute SQL. Other domains are assigned separately. Return one row with the requested value aliased "
-                    + c.field
-                    + " in "
-                    + c.unit
-                    + " at "
-                    + c.grain
-                    + " grain. No chart."
-                )
+                if isinstance(c, Passage):
+                    text = prompt + "\n" + c.instruction()
+                else:
+                    view = views(self.t)[c.view]["name"]
+                    text = (
+                        prompt
+                        + "\nYour assigned measurement only. Use "
+                        + view
+                        + " and execute SQL. Other domains are assigned separately. Return one row with the requested value aliased "
+                        + c.field
+                        + " in "
+                        + c.unit
+                        + " at "
+                        + c.grain
+                        + " grain. No chart."
+                    )
+                    if c.identity:
+                        text += (
+                            " Filter and return each of these dimensions unchanged in that same row: "
+                            + json.dumps(dict(c.identity))
+                            + "."
+                        )
                 self.reserve("agent", sub)
                 started = monotonic()
                 raw = r.sql(
@@ -281,6 +300,34 @@ class Investigation:
                     )
                     raise
                 rec["queries"] = [{**s, "rows": digest(s["rows"])} for s in statements]
+                if isinstance(c, Passage):
+                    if statements:
+                        raise ValueError("document specialist executed SQL")
+                    citations = c.verify(r, self.t, self.m, body, rec)
+                    self.check(r)
+                    value = Evidence(
+                        self.t.release,
+                        self.m["data"],
+                        self.m["corpus"],
+                        self.t.ai + "." + name,
+                        pin,
+                        outer,
+                        "reported observation",
+                        None,
+                        "",
+                        "report",
+                        c.well,
+                        c.period,
+                        (c.doc,),
+                        "cited passages",
+                        c.claim,
+                        citations=citations,
+                    )
+                    with self.lock:
+                        if not outer or outer in self.observed:
+                            raise ValueError("replay")
+                        self.observed[outer] = value
+                    return value
                 (statement,) = [
                     s
                     for s in statements
@@ -288,6 +335,12 @@ class Investigation:
                     and c.field in s["fields"]
                     and len(s["rows"]) == 1
                 ]
+                if any(
+                    k not in statement["fields"]
+                    or statement["rows"][0][statement["fields"].index(k)] != expected
+                    for k, expected in c.identity
+                ):
+                    raise ValueError("wrong entity")
                 number = Decimal(
                     statement["rows"][0][statement["fields"].index(c.field)]
                 )
@@ -317,7 +370,8 @@ class Investigation:
                     c.grain,
                     c.well,
                     c.period,
-                    (view, reference),
+                    (view, reference)
+                    + tuple(v for k, v in c.identity if k == "PDF_DOC_ID"),
                     "complete",
                     "measurement",
                     filing=c.filing,
@@ -332,10 +386,60 @@ class Investigation:
             with self.session() as r:
                 self.check(r)
                 planner = CortexPlanner(
-                    r, self.model, lambda: self.reserve("planning", args[0])
+                    r,
+                    self.model,
+                    lambda: self.reserve("planning", args[0]),
+                    outputs={
+                        k: dict(
+                            evidence=c.claim, dependency="VOLVE_AGENT", grain="report"
+                        )
+                        if isinstance(c, Passage)
+                        else dict(
+                            evidence="measurement",
+                            metric=c.metric,
+                            grain=c.grain,
+                            period=c.period,
+                            unit=c.unit,
+                            entity=dict(c.identity),
+                        )
+                        for k, c in contracts.items()
+                    },
                 )
                 raw = planner(*args)
-                self.receipts["plan" + str(len(self.receipts))] = planner.receipts[-1]
+                rec = self.receipts["plan" + str(len(self.receipts))] = {
+                    **planner.receipts[-1],
+                    "decision": raw["decision"],
+                    "synthesis": raw["synthesis"],
+                    "tasks": [
+                        {k: v for k, v in task.items() if k != "objective"}
+                        for task in raw["tasks"]
+                    ],
+                }
+                try:
+                    parsed = validate_plan(
+                        raw, args[0], args[2], args[3], binding=bool(packet)
+                    )
+                    if any(
+                        t.evidence
+                        != getattr(contracts[t.agent], "claim", "measurement")
+                        for t in parsed.tasks
+                    ) or len({t.agent for t in parsed.tasks}) != len(parsed.tasks):
+                        raise ValueError("unavailable specialist output")
+                    if (
+                        "DOCUMENTS_AGENT" in contracts
+                        and parsed.decision == "execute"
+                        and parsed.synthesis != "incident"
+                    ):
+                        raise ValueError("missing incident binding")
+                    if (
+                        bridge
+                        and parsed.decision == "execute"
+                        and parsed.synthesis != "mapped_water_proxy"
+                    ):
+                        raise ValueError("missing reconciliation")
+                except ValueError as exc:
+                    rec["invalid"] = str(exc)
+                    raise
                 return raw
 
         async def specialist(*args):
@@ -345,6 +449,15 @@ class Investigation:
                 return await asyncio.to_thread(solve, *args)
             except Error as exc:
                 raise RuntimeError("Snowflake specialist call failed") from exc
+            except (KeyError, ValueError, TypeError) as exc:
+                if args[-1] in self.receipts:
+                    self.receipts[args[-1]].setdefault(
+                        "failure",
+                        str(exc)
+                        if type(exc) is ValueError and len(str(exc)) < 60
+                        else type(exc).__name__,
+                    )
+                raise
             except ArithmeticError as exc:
                 raise ValueError("invalid result type") from exc
 

@@ -22,7 +22,7 @@ The targets check uses synthetic credentials and dbt parse. No Snowflake connect
 & $py -X utf8 -m ai.release.snapshot --mart fct_production_monthly --mart fct_frac_job --mart fct_frac_stage --mart dim_document --mart document_chunk
 ~~~
 
-On this machine, R0001 through R0003 already exist. Recheck them in place without rebuilding or writing to Snowflake.
+The local replay uses fixture identifiers R0001 through R0003. R0001 is permanently excluded from serving. The sealed R0002 failed its protected evaluation. Neither the fixtures nor a passing DEV build grant release eligibility.
 
 ~~~powershell
 & $py -X utf8 -m ai.evals.evaluate ../oilgas_output/state/v3_final.duckdb

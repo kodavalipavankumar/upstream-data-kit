@@ -117,11 +117,41 @@ def check(answer, rows, original, *, release, scopes, revoked, support):
 
                 with pdf.PdfDocument(raw) as stream:
                     page = row["page_number"]
-                    if type(page) is not int or not 1 <= page <= len(stream):
+                    if (
+                        type(page) is not int
+                        or not 1 <= page <= len(stream)
+                        or loc != f"page {page}"
+                    ):
                         raise ValueError("page")
                     source = stream[page - 1].get_textpage().get_text_bounded()
             else:
-                source = raw.decode("utf-8-sig")
+                try:
+                    source = raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    source = raw.decode("cp1252")
+                line_range = re.fullmatch(
+                    r"normalized lines ([1-9]\d*)-([1-9]\d*)", loc
+                )
+                if line_range:
+                    from oilgas.parsers_docs import chunks, _tidy
+
+                    normalized = _tidy(source)
+                    parts = chunks(normalized)
+                    idx = row["chunk_index"]
+                    if (
+                        type(idx) is not int
+                        or not 0 <= idx < len(parts)
+                        or "\n".join(parts) != normalized
+                    ):
+                        raise ValueError("text cannot be located")
+                    start = 1 + sum(c.count("\n") + 1 for c in parts[:idx])
+                    if (start, start + parts[idx].count("\n")) != tuple(
+                        map(int, line_range.groups())
+                    ) or text != parts[idx]:
+                        raise ValueError("line span")
+                    source = parts[idx]
+                elif loc == "whole file":
+                    raise ValueError("unlocated document")
                 match = re.fullmatch(r"paragraph ([1-9]\d*)", loc)
                 if match:
                     paragraphs = re.split(r"\r?\n\s*\r?\n", source)

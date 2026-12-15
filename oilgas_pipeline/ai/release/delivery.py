@@ -135,6 +135,18 @@ class Candidate:
         readback(self.cur, self.stage + "/rendered", self.manifest["rendered"])
         self.staged = True
 
+    def verify_snapshot(self):
+        """Resume only an exact full snapshot, before any candidate DDL is retried."""
+        if self.t.env != "DEV" or self.staged or self.journal.stat().st_size:
+            raise PermissionError("only a fresh DEV recovery attempt")
+        for kind, name in (("source", "inputs"), ("rendered", "rendered")):
+            readback(self.cur, self.stage + "/" + kind, self.manifest[name])
+        if len(
+            self.run("reconciled_files", "LIST " + self.stage + "/").fetchall()
+        ) != len(self.manifest["inputs"]) + len(self.manifest["rendered"]):
+            raise ValueError("unexpected staging entry")
+        self.staged = True
+
     def deploy_thin(self):
         if not self.staged:
             raise ValueError("unverified stage")

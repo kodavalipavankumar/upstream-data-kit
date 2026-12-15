@@ -178,14 +178,17 @@ def citation_proof(response, evidence, corpus):
         (doc,) = [x for x in corpus if x["doc"] == hit["doc_id"]]
         if not hit["search_service_name"].endswith("_" + doc["scope"]):
             raise ValueError("wrong service scope")
-        title = hit["doc_title"].split(" | ")
+        title = hit["doc_title"].rsplit(" | ", 5)
         if (
             len(title) != 6
             or not title[0]
             or title[1:3] != ["document=" + doc["doc"], "revision=" + doc["revision"]]
             or title[4] != "sha256=" + doc["content_hash"]
             or not (
-                re.fullmatch(r"location=(?:page|paragraph) [1-9]\d*", title[3])
+                re.fullmatch(
+                    r"location=(?:(?:page|paragraph) [1-9]\d*|normalized lines [1-9]\d*-[1-9]\d*)",
+                    title[3],
+                )
                 and re.fullmatch(r"chunk=[a-f0-9]{64}", title[5])
             )
         ):

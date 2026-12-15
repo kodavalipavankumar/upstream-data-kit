@@ -1,0 +1,29 @@
+# Self-hosted Linux worker. Use a disposable pool with no deployment credentials.
+trigger:
+  branches:
+    include: [main]
+pr: none
+pool:
+  name: OilgasValidation
+steps:
+- checkout: self
+  clean: true
+  fetchDepth: 0
+  persistCredentials: false
+- bash: |
+    set -euo pipefail
+    python3.12 -m venv "$AGENT_TEMPDIRECTORY/verify-$BUILD_BUILDID"
+    source "$AGENT_TEMPDIRECTORY/verify-$BUILD_BUILDID/bin/activate"
+    python -m pip install -r requirements.txt
+    dbt deps --project-dir dbt --profiles-dir dbt --target local
+    python -m ai.ci.check
+    python -m unittest discover -s tests
+    python -m ai.ci.targets
+    cd mcp_worker
+    npm ci --ignore-scripts --no-audit
+    npm run check
+    npm test
+  workingDirectory: oilgas_pipeline
+  env:
+    DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'
+    WRANGLER_SEND_METRICS: 'false'

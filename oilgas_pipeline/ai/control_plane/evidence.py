@@ -57,7 +57,9 @@ def seal(run, graph, observed, expected):
 def attest(run, graph, observed, expected, harness, scores, proofs):
     _owner(run, "VALIDATOR")
     item = definition(graph, observed, expected)
-    cases, _ = catalog()
+    cases, suites = catalog()
+    if not all(cases[k].get("question") for k in suites["holdout"]):
+        raise PermissionError("protected validation catalog required")
     if (
         not re.fullmatch("[0-9a-f]{64}", harness)
         or set(scores) != set(cases)
@@ -95,27 +97,32 @@ def attest(run, graph, observed, expected, harness, scores, proofs):
 def smoke(run, op, checksum, observations):
     """Record consumer evidence only for the tested digest and the active operation."""
     _owner(run, "VALIDATOR")
-    _, suites = catalog()
-    if (
-        set(observations) != set(suites["post_promote"])
-        or any(
-            row.get("score") != "PASS"
-            or row.get("manifest") != checksum
-            or row.get("operation") != op
-            or not row.get("request_id")
-            or not row.get("evidence")
-            for row in observations.values()
-        )
-        or len({row["request_id"] for row in observations.values()})
-        != len(observations)
-    ):
-        raise ValueError("smoke evidence")
+    validate_smoke(op, checksum, observations)
     run.sql(
         "insert into "
         + PLANE
         + "ROUTE_SMOKE(operation_id,digest,evidence_hash) select %s,%s,%s",
         params=(op, checksum, digest(observations)),
     )
+
+
+def validate_smoke(op, checksum, observations):
+    _, suites = catalog()
+    if (
+        set(observations) != set(suites["post_promote"])
+        or any(
+            row.get("case") != case
+            or row.get("score") != "PASS"
+            or row.get("manifest") != checksum
+            or row.get("operation") != op
+            or not row.get("request_id")
+            or not re.fullmatch("[0-9a-f]{64}", row.get("evidence", ""))
+            for case, row in observations.items()
+        )
+        or len({row["request_id"] for row in observations.values()})
+        != len(observations)
+    ):
+        raise ValueError("smoke evidence")
 
 
 def transition(run, op, prior, rid, checksum, action):

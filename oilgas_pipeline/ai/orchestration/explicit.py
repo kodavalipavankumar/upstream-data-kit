@@ -60,6 +60,7 @@ class Evidence:
     status: str = "OK"
     filing: str = ""
     limitations: tuple = ()
+    citations: tuple = ()
 
 
 def validate(e, manifest, name, observed):

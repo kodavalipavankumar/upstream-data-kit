@@ -26,7 +26,19 @@ def tools(response):
     return seen
 
 
-def compare(development, held):
+def compare(development, held, *, archived_inputs=None):
+    """Historical transport analysis only. Never dispatch retired explicit plans."""
+
+    def inputs(i, j):
+        if j["topology"] != "explicit":
+            return [(agent, digest(question)) for agent, question in tasks(j)]
+        if (development, held) != ("matched15k", "held15n") or digest(
+            archived_inputs
+        ) != "31c92392a778c1d05a5ddf8e53df58088fb79e88559af8b1bb90917b136cf5ae":
+            raise ValueError("unverified historical explicit inputs")
+        items = archived_inputs[str(i)]
+        return [items[str(k)] for k in range(len(items))]
+
     t = Target("DEV", "R0002")
     jobs = assignments()
     cases, _ = catalog()
@@ -58,11 +70,11 @@ def compare(development, held):
             if entry["job"] != job or job["split"] != split or (i, offset) in calls:
                 raise ValueError("assignment")
             record = json.loads((OUT / (path + ".json")).read_bytes())
-            agent, question = tasks(job)[offset]
+            agent, question = inputs(i, job)[offset]
             if (
                 digest(record) != entry["response"]
                 or record["name"] != agent
-                or record["question"] != question
+                or digest(record["question"]) != question
                 or record["version"] != pins[agent]
                 or record["query"] != entry["query"]
                 or record["role"] != "OILGAS_DEV_VALIDATOR"
@@ -116,7 +128,7 @@ def compare(development, held):
                 stats[job["experiment"]].append(observation)
                 matched[job["case"], job["experiment"]] = observation
     if set(calls) != {
-        (i, k) for i, j in enumerate(jobs) for k, _ in enumerate(tasks(j))
+        (i, k) for i, j in enumerate(jobs) for k, _ in enumerate(inputs(i, j))
     }:
         raise ValueError("missing observation")
     comparisons = {}

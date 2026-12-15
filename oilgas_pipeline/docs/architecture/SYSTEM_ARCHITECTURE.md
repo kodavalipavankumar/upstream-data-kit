@@ -39,10 +39,24 @@ Search owners can expose indexed material. Operational, completions and referenc
 Reviewed clean Git checkout -> original hashes -> pinned Git stage copy and readback
                             -> renderer -> package digests and dependency inventory
 PR -> credential-free checks
-Manual DEV dispatch -> restricted identity -> SQL or dbt path -> thin candidate
+DEV dispatch -> restricted identity -> Native Git readback -> dbt -> full AI candidate
 Sealed inventory + protected harness -> validation -> trusted cutover  [live work pending]
 ~~~
 
-SQL owns Search. dbt owns derived models, seeds and semantic views. SQL-only experiments render views from the same dbt sources into separate lab namespaces. A local bundle includes source and rendered hashes, agent references, tool and Search bindings. inventory.py resolves executed dbt dependencies and tests from matching invocation IDs. The protected live union, grant seal and independent observation remain open. The local registry has a durable pending record, single-writer transaction, prior-pointer condition, version/default checks and fail-closed revocation. The Snowflake controller also ran in a separate drill schema against synthetic endpoints. The protected consumer view is empty. The DEV trial has seven specialists including the optional steward. The thin PROD trial has two.
+SQL owns Search. dbt owns derived models, seeds and semantic views. SQL-only experiments render views from the same dbt sources into separate lab namespaces. A local bundle includes source and rendered hashes, agent references, tool and Search bindings. inventory.py resolves executed dbt dependencies and tests from matching invocation IDs. The first complete PROD graph was sealed and independently read back. It failed protected evaluation. The local registry has a durable pending record, single-writer transaction, prior-pointer condition, version/default checks and fail-closed revocation. The Snowflake controller also ran in a separate drill schema against synthetic endpoints. The protected consumer view is empty. Clean DEV contains six specialists, the router and two comparison topologies. The sealed PROD graph contains the six specialists and the router.
 
 Use the root specification for the target diagrams. Text flows here show implemented boundaries. The Mermaid CLI was unavailable.
+
+## Execution boundaries and observed capabilities
+
+| Capability | Implementation and evidence | Boundary |
+|---|---|---|
+| Native delegation | [Cortex router](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-router) and separate flat and toolset comparison agents | A single child route does not establish parallel execution. Child tools require independent message and SQL evidence. |
+| Application planning | [Structured AI_COMPLETE](https://docs.snowflake.com/en/sql-reference/functions/ai_complete-structured-outputs) returns a bounded plan. A schema, caller grants, typed output contracts and acyclic dependencies constrain execution. Parallel B2H and dependent Volve investigations ran in DEV. | Only verified measurements and quotations can be reported. The DEV incident adapter reads the original page. PROD requires a current authorization and revocation check. |
+| Cross-domain reasoning | Independent SQL from the filing and stage specialists is matched to warehouse history, fresh physical-table references and a second identity lookup. | A calendar overlap cannot attribute individual pumped volumes. An unmatched filing stops the ratio. |
+| Knowledge | Reviewed glossary and field bindings, scoped Search, exact report identifiers, original hashes, PDF pages and normalized text line ranges | The seed ontology and resolver are application code. No native Business Ontology availability is presumed. |
+| Integration | Managed MCP in DEV. Separate OAuth Worker serves synthetic tools. | External tool responses have no measurement authority. Recheck discovery, scope, authorization and revocation on every contract change. |
+| Delivery | Isolated dbt build with 18 semantic views and staged original readback. Nine version pins in clean DEV. | SQL and manual comparison paths still cover a subset. The Azure templates require verification on an actual Server installation. |
+| Recovery | Protected route checks a sealed graph, independent validation, policy, snapshot and revocations. Live denials preserved an empty route. | Successful promotion and rollback require two eligible graphs. The SQLite drill has no Snowflake serving effect. |
+
+The caller supplies identity, immutable release and approved scope. A specialist cannot extend that scope. Each call gets its own restricted connection and query tag. A failed tool, non-finite total, duplicate query, missing citation or changed pin invalidates that claim. Inspect per-call timings and plan, tool, SQL, history, reference and source digests in the private receipt. The application returns partial results explicitly. The compare path keeps incompatible units and windows separate.
