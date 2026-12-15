@@ -1,3 +1,4 @@
+* text=auto eol=lf
 oilgas_pipeline/dbt/seeds/**/*.csv text eol=lf
 oilgas_pipeline/ai/** text eol=lf
 oilgas_pipeline/dbt/**/*.sql text eol=lf

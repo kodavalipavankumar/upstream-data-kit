@@ -39,6 +39,7 @@ jobs:
           "$RUNNER_TEMP/quality/bin/ruff" check ai ops
           "$RUNNER_TEMP/quality/bin/ruff" format --check ai/orchestration ai/ci/full.py ops/traces.py
           "$RUNNER_TEMP/quality/bin/mypy" --check-untyped-defs --explicit-package-bases --ignore-missing-imports --follow-imports=skip ai/orchestration/planning.py ai/orchestration/investigation.py
+      - run: python -m ops.export --index --history
       - run: python -m ai.ci.check
       - run: python -m unittest discover -s tests
       - run: python -m ai.ci.targets
