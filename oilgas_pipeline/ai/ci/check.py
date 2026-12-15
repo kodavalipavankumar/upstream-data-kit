@@ -71,11 +71,11 @@ def check():
         bundle = render(target, experiment="E" + str(i))
         if any("{{" in x or "GOLD_PROD" in x for x in bundle.values()):
             raise ValueError("unresolved artifact")
-    from ai.evals.runtime import matrix
+    from ai.evals.runtime import matrix, validate_matrix
 
-    jobs = list(matrix(1))
-    if len(jobs) != 10 * len(cases):
-        raise ValueError("incomplete evaluation matrix")
+    validate_matrix(list(matrix()))
+    if {j["case"] for j in matrix(release=True)} != ids:
+        raise ValueError("incomplete release suite")
     from ops.account import JOBS
 
     workflows = ROOT.parent / ".github/workflows"

@@ -13,7 +13,7 @@ select
     f.frac_1,
     f.frac_2,
     f.frac_3,
-    datediff('minute', lag(f.stage_start_utc) over (partition by f.monitored_well order by f.stage), f.stage_start_utc) / 60.0
+    datediff('minute', lag(f.stage_start_utc) over (partition by f.monitored_well order by f.stage), f.stage_start_utc) / cast(60 as double)
         as hours_since_previous_stage,
     f.source_rel_path,
     f.source_row

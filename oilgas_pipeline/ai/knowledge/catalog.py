@@ -289,7 +289,13 @@ class Resolver:
         bindings = seed("binding")
         for term in seed("term"):
             if term["status"] != "approved" or (
-                term["approval"] != "release-reviewed-v1"
+                not (
+                    term["approval"] == "release-reviewed-v1"
+                    and (
+                        target.env == "DEV"
+                        or term.get("approved_release") == target.release
+                    )
+                )
                 and not (
                     target.env == "DEV"
                     and (

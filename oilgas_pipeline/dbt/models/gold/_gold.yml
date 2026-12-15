@@ -522,7 +522,7 @@ models:
     data_type: '{{ ''timestamp'' if target.type == ''duckdb'' else ''timestamp_ntz'' }}'
   - name: duration_hours
     description: Interval length in hours.
-    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
   - name: md_at_end
     data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
   - name: md_uom
@@ -678,9 +678,9 @@ models:
   - name: max_total_depth_ft
     data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
   - name: hours_pumps_flowing
-    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
   - name: hours_top_drive_turning
-    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
   - name: avg_spp_when_flowing_psi
     data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
   - name: max_spp_psi
@@ -923,7 +923,7 @@ models:
   - name: frac_3
     data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
   - name: hours_since_previous_stage
-    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
   - name: source_rel_path
     data_type: varchar
   - name: source_row
@@ -1249,4 +1249,4 @@ models:
   - name: files
     data_type: '{{ ''bigint'' if target.type == ''duckdb'' else ''number'' }}'
   - name: size_gb
-    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''number'' }}'
+    data_type: '{{ ''double'' if target.type == ''duckdb'' else ''float'' }}'
