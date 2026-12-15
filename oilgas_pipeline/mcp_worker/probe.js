@@ -48,6 +48,19 @@ export async function probe(origin,secret,send,expiry=true) {
   check((await (await mcp(initial.access_token,"initialize",{protocolVersion:"2025-06-18"})).json()).result?.capabilities?.tools,"initialize");
   const listing=await (await mcp(initial.access_token)).json();
   check(JSON.stringify(listing.result?.tools)===JSON.stringify(tools.map(x=>x.contract)),"contracts");
+  for (const [name,args] of [["unlisted",{}],["lookup_glossary",{term:"TVD",extra:true}]]) {
+    const rejected=await (await mcp(initial.access_token,"tools/call",{name,arguments:args})).json();
+    check(rejected.error?.code===-32602 && !rejected.result,"contract rejection");
+  }
+  if(expiry) {
+    const signal=AbortSignal.timeout(1);
+    let timedOut=false;
+    try {
+      await request("/mcp",{method:"POST",signal,headers:{"content-type":"application/json",authorization:"Bearer "+initial.access_token},
+        body:JSON.stringify({jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"get_reference",arguments:{doc_id:"depth-v1"}}})});
+    } catch(e) { timedOut=e.name==="TimeoutError" && signal.aborted; }
+    check(timedOut,"transport deadline");
+  }
   for(const {contract,values} of tools) {
     const [key]=contract.inputSchema.required;
     for(const [arg,value] of Object.entries(values)){
@@ -65,7 +78,7 @@ export async function probe(origin,secret,send,expiry=true) {
   const revoked=await post("/token",{client_id:client.client_id,token:refresh.access_token,token_type_hint:"access_token"});
   check(revoked.ok,"revocation");
   check((await mcp(refresh.access_token)).status===401,"revoked bearer");
-  return {discovery:true, tools:tools.map(t=>t.contract.name), denial:true, expiry, revocation:true};
+  return {discovery:true, tools:tools.map(t=>t.contract.name), denial:true, invalidArguments:true, unlistedDenied:true, clientDeadline:expiry, expiry, revocation:true};
 }
 
 if(process.argv[1]?.endsWith("probe.js")) {
