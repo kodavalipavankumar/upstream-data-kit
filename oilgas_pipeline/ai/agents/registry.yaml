@@ -35,7 +35,7 @@ KNOWLEDGE_AGENT:
   example: What does the reference glossary say about vertical depth?
 CROSS_DOMAIN_AGENT:
   purpose: Verified cross-source attribution or measurements with matching report evidence
-  views: [SV12, SV03, SV06, SV09]
+  views: [SV12, SV03, SV05a, SV06, SV09]
   search: [operations, completions, knowledge]
   skills: [cross-domain-reconciliation, interruption-analysis, evidence-synthesis, engineering-root-cause-investigation]
   tools: [well_360, get_hfts_job_stage_metric, get_report_evidence_v2]
