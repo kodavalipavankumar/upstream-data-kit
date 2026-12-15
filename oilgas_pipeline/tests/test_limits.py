@@ -1,0 +1,103 @@
+import tempfile
+from pathlib import Path
+import unittest
+import sqlite3
+from datetime import datetime, timezone, timedelta
+from ops.limits import Budget, warehouse
+
+
+class Fixture:
+    def __init__(self):
+        self.role = "ACCOUNTADMIN"
+        self.start = False
+        self.remaining = "2"
+        self.deadline = None
+
+    def switch(self, role):
+        self.role = role
+
+    def sql(self, sql, *args):
+        if sql.endswith("resume"):
+            self.start = True
+        if sql.endswith("suspend"):
+            self.start = False
+
+    def rows(self, sql):
+        if sql == "show resource monitors":
+            return [
+                dict(
+                    name="OILGAS_V3_LIMIT",
+                    remaining_credits=self.remaining,
+                    credit_quota="2",
+                    frequency="NEVER",
+                )
+            ]
+        return [
+            dict(
+                name="OILGAS_DEV_QUERY_WH",
+                size="X-Small",
+                state="STARTED" if self.start else "SUSPENDED",
+                auto_resume=False,
+                auto_suspend=60,
+                resource_monitor="OILGAS_V3_LIMIT",
+            )
+        ]
+
+
+class Limits(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "budget.sqlite"
+        self.expiry = datetime.now(timezone.utc) + timedelta(days=1)
+        self.b = Budget(5, self.expiry, self.path)
+
+    def test_restart_and_duplicates(self):
+        self.b.reserve("attempt", "inference", 100)
+        b = Budget(5, self.expiry, self.path)
+        with self.assertRaises(sqlite3.IntegrityError):
+            b.reserve("attempt", "inference", 100)
+        with self.assertRaises(PermissionError):
+            b.reserve("attempt2", "inference", 901)
+        self.assertEqual(b.totals(), {"inference": 100})
+
+    def test_expiry_and_cap(self):
+        for v in [-1, 0, 0.5, 1]:
+            with self.assertRaises(PermissionError):
+                Budget(v, self.expiry, self.path)
+        for v in (-1, False, 1.1):
+            with self.assertRaises(ValueError):
+                self.b.reserve("bad", "index", v)
+        with self.assertRaises(PermissionError):
+            Budget(5, self.expiry - timedelta(days=2), self.path).reserve(
+                "bad", "index", 1
+            )
+        with self.assertRaises(PermissionError):
+            Budget(1.01, self.expiry, self.path).reserve("small", "index", 11)
+        with self.assertRaises(PermissionError):
+            self.b.reserve("too_much", "warehouse", 2001)
+
+    def test_monitor(self):
+        fake = Fixture()
+        fake.remaining = "0.49"
+        with self.assertRaises(PermissionError):
+            with warehouse(fake, self.b, "probe", "DEV_AUTHOR"):
+                self.fail()
+        self.assertFalse(fake.start)
+        self.assertFalse(self.b.totals())
+        fake.remaining = "2"
+        with self.assertRaises(ValueError):
+            with warehouse(fake, self.b, "probe", "ACCOUNTADMIN"):
+                self.fail()
+
+    def test_suspend_after_failure(self):
+        fake = Fixture()
+        with self.assertRaises(ArithmeticError):
+            with warehouse(fake, self.b, "probe", "DEV_AUTHOR") as active:
+                self.assertTrue(active.start)
+                self.assertIsNotNone(active.deadline)
+                self.assertEqual(fake.role, "DEV_AUTHOR")
+                raise ArithmeticError()
+        self.assertFalse(fake.start)
+        self.assertIsNone(fake.deadline)
+        self.assertEqual(self.b.totals(), {"warehouse": 75})
