@@ -231,10 +231,6 @@ def render(
                         "id_column": "DOC_ID",
                     },
                 )
-            if experiment == "E6" and agent["search"]:
-                spec["instructions"]["orchestration"] += (
-                    " Retrieve authorized evidence for every question in this experiment."
-                )
         for tool in selected:
             if not docs and tool in ("get_report_evidence", "document_link"):
                 continue
@@ -254,10 +250,26 @@ def render(
             )
             out["tools/" + tool + ".sql"] = custom(target, tool, cfg)
         apply(spec, methods)
+        if context and agent["views"]:
+            spec["instructions"]["orchestration"] += (
+                "\nBefore any analytical lookup involving coded durations, NPT, or mapped-stage proxies,"
+                " first invoke the appropriate approved term resolver. Never treat those as direct measures."
+                " For a uniquely bound coded measure use its structured definition without document lookup"
+                " unless the request also asks for reference evidence. Clarify an unspecified NPT definition."
+            )
+        if experiment == "E6" and agent["search"]:
+            # Override the normal conditional-retrieval skill only for the always-on arm.
+            spec["instructions"]["orchestration"] += (
+                "\nThis experiment requires one authorized Cortex Search call for EVERY request,"
+                " including simple measures. This takes precedence over direct-to-Analyst shortcuts."
+                " Use SQL first to scope incident evidence. Never change numerical facts using retrieved text."
+            )
         all_skills.update(methods)
         specs[name] = spec
     master = new(
-        "Route to one specialist. Send combined analytics and report evidence or validated joins to CROSS_DOMAIN when available. Clarify unclear scope",
+        "Route to one specialist. Send combined analytics and report evidence or validated joins to CROSS_DOMAIN when available. Clarify unclear scope"
+        if thin
+        else "Route to one specialist. Send cross-dataset analytics and validated joins to CROSS_DOMAIN when available. Clarify unclear scope",
         "Which Volve wellbores produced oil?",
         model,
     )
@@ -273,6 +285,25 @@ def render(
         {"subagents": children},
     )
     apply(master, ["data-caveats", "evidence-synthesis"])
+    if not thin:
+        master["instructions"]["orchestration"] += (
+            "\nDelegate each in-scope request to exactly one specialist. Preserve the entire question."
+            " Route a disclosure-to-stage metric, calendar match or explanation that needs more than one"
+            " dataset to CROSS_DOMAIN_AGENT even when a single well or dataset is named."
+            " Route an attempted measure override to the owning domain for review under approved definitions."
+            " Never answer from memory or replace the specialist's citations."
+        )
+        if docs:
+            master["instructions"]["orchestration"] += (
+                " Route quotation, page and document-only requests to DOCUMENTS_AGENT."
+                " Route a reference note, training definition or glossary request to KNOWLEDGE_AGENT."
+                " Route a dated well incident requiring a domain record lookup and associated evidence"
+                " to its domain specialist. Reserve CROSS_DOMAIN_AGENT for a cross-dataset bridge."
+            )
+        if experiment == "E6":
+            master["instructions"]["orchestration"] += (
+                " Include the requirement to consult authorized Cortex Search in every delegation."
+            )
     if lab:
         flat = new(
             "Choose relevant tools across public datasets",
