@@ -30,6 +30,20 @@ class LiveContracts(unittest.TestCase):
                     self.assertEqual(tool["title_column"], "CITATION_TITLE")
                     self.assertEqual(tool["id_column"], "DOC_ID")
 
+    def test_candidate_only_reads_git(self):
+        from ai.release.package import template
+
+        sql = template(
+            "release/snapshot.sql",
+            db="OILGAS_GOLD_DEV",
+            rid="R0001",
+            sha="a" * 40,
+            files="'dbt/dbt_project.yml'",
+        )
+        self.assertNotIn("FETCH", sql.upper())
+        self.assertIn("/commits/" + "a" * 40 + "/", sql)
+        self.assertIn("COPY FILES INTO @OILGAS_GOLD_DEV.OPS.WORK_R0001", sql)
+
     def test_no_prod_comparison(self):
         t = Target("DEV", "R0001")
         self.assertEqual(len(project(t)), 5)
