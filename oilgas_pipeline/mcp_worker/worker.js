@@ -8,7 +8,20 @@ const headers = {"cache-control":"no-store","referrer-policy":"no-referrer",
 const denied = () => new Response("Access denied",{status:403,headers});
 const escape = s => String(s).replace(/[<>&"']/g,c => "&#"+c.charCodeAt(0)+";");
 
-function rpc(body) {
+// Pinned independently from ai.mcp.contracts.schema. Do not trust a changed tools.json.
+const reviewed = "692e0b22234ea26717eeff19153c64d5e4572d272a6857757faa867ba9161f5f";
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])]));
+}
+async function matchesReview() {
+  const bytes = new TextEncoder().encode(JSON.stringify(canonical(tools.map(t=>t.contract))));
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(sum,b=>b.toString(16).padStart(2,"0")).join("") === reviewed;
+}
+
+function rpc(body, approved) {
   const {id,method,params={}} = body ?? {};
   const reply = part => Response.json({jsonrpc:"2.0", id:id ?? null,...part},{headers});
   const error = (code,message) => reply({error:{code,message}});
@@ -22,6 +35,8 @@ function rpc(body) {
       capabilities:{tools:{listChanged:false}}, serverInfo:{name:"oilgas-dev-training",version:"1.0.0"}}});
   }
   if (method==="ping") return reply({result:{}});
+  if ((method==="tools/list" || method==="tools/call") && !approved)
+    return error(-32003,"Unreviewed capability set");
   if (method==="tools/list") return reply({result:{tools:tools.map(t=>t.contract)}});
   if (method!=="tools/call") return error(-32601,"Method unavailable");
   const item=tools.find(t=>t.contract.name===params.name);
@@ -41,7 +56,7 @@ const api={async fetch(req,env,ctx) {
   if (Number(req.headers.get("content-length"))>16384) return new Response(null,{status:413});
   const raw=await req.text();
   if (raw.length>16384) return new Response(null,{status:413});
-  try {return rpc(JSON.parse(raw));} catch {return new Response(null,{status:400});}
+  try {return rpc(JSON.parse(raw),await matchesReview());} catch {return new Response(null,{status:400});}
 }};
 
 async function verified(secret,provided) {

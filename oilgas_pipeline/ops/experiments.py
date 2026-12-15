@@ -137,7 +137,7 @@ def collect(a, t, b, versions, op, indices, seconds=590):
     from ops.session import Run, sf, safe_message
     from ops.trial_agents import ask
     from ops.limits import warehouse
-    from ops.traces import monitor_sql
+    from ops.traces import monitor_sql, read_child
 
     jobs = assignments()
     if t.env != "DEV" or not op.isidentifier() or len(indices) != len(set(indices)):
@@ -160,6 +160,7 @@ def collect(a, t, b, versions, op, indices, seconds=590):
         "matrix": digest(jobs),
         "timings": {},
         "events": {},
+        "threads": {},
     }
     root = OUT / (op + "-evidence.json")
     if root.exists():
@@ -231,6 +232,28 @@ def collect(a, t, b, versions, op, indices, seconds=590):
                         elapsed=response["elapsed"],
                         response=digest(response),
                     )
+                    if jobs[index]["topology"] == "router":
+                        evidence["threads"][operation] = []
+                        for block in ans.get("content", []):
+                            tr = block.get("tool_result", {})
+                            if (
+                                tr.get("type") != "agent_router"
+                                or tr.get("status") != "success"
+                            ):
+                                continue
+                            try:
+                                (payload,) = [
+                                    z["json"]
+                                    for z in tr["content"]
+                                    if z["type"] == "json"
+                                ]
+                                evidence["threads"][operation].append(
+                                    read_child(r, payload)
+                                )
+                            except (sf.Error, KeyError, TypeError, ValueError) as e:
+                                evidence["timings"][operation]["thread_error"] = type(
+                                    e
+                                ).__name__
                 except sf.Error as e:
                     evidence["timings"][operation] = dict(
                         index=index, job=jobs[index], error=e.errno, query=e.sfqid

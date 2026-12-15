@@ -1,6 +1,8 @@
 """Verify nested router output with role-scoped Snowflake monitoring and query history."""
 
 import re
+import json
+from hashlib import sha256
 
 from ai.release.snapshot import digest
 
@@ -22,7 +24,183 @@ def monitor_sql(t, name):
      where timestamp > dateadd(hour,-2,current_timestamp()) order by timestamp desc limit 5000"""
 
 
-def route_proof(t, response, events, pins):
+def read_child(run, payload):
+    """Fetch just the requested child as the original caller. Never execute returned SQL."""
+    tid = str(payload["subagent_thread_id"])
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", tid) or run.role not in {
+        "OILGAS_VALIDATOR",
+        "OILGAS_DEV_VALIDATOR",
+        "OILGAS_PROD_CONSUMER",
+    }:
+        raise PermissionError("thread identity")
+    raw = run.sql(f"select snowflake.cortex.thread_messages({tid})").fetchone()[0]
+    doc = json.loads(raw) if isinstance(raw, str) else raw
+    if str(doc["metadata"]["thread_id"]) != tid:
+        raise ValueError("thread mismatch")
+    (entry,) = [
+        m for m in doc["messages"] if m["message_id"] == payload["subagent_message_id"]
+    ]
+    body = entry["message_payload"]
+    if isinstance(body, str):
+        body = json.loads(body)
+    body["content"] = [
+        b
+        for b in body["content"]
+        if b["type"] in {"tool_use", "tool_result", "text", "table", "chart"}
+    ]
+    entry["message_payload"] = body
+    return dict(
+        thread=tid,
+        message=entry["message_id"],
+        child=payload["request_id"],
+        query=run.cur.sfqid,
+        sql={"metadata": {"thread_id": int(tid)}, "messages": [entry]},
+    )
+
+
+def thread_tables(payload, evidence):
+    """Validate the delegated request against the persisted message and tool IDs."""
+    doc = evidence["sql"]
+    if (
+        not evidence["query"]
+        or evidence["child"] != payload["request_id"]
+        or evidence["message"] != payload["subagent_message_id"]
+        or str(doc["metadata"]["thread_id"]) != str(payload["subagent_thread_id"])
+        or str(evidence["thread"]) != str(payload["subagent_thread_id"])
+        or ("rest" in evidence and evidence["rest"] != doc)
+    ):
+        raise ValueError("different thread")
+    (message,) = [x for x in doc["messages"] if x["message_id"] == evidence["message"]]
+    body = message["message_payload"]
+    if (
+        message["role"] != "assistant"
+        or message["request_id"] != payload["request_id"] + "-assistant"
+        or body["status"] != "completed"
+        or body["role"] != "assistant"
+    ):
+        raise ValueError("child message")
+    blocks = body["content"]
+    if "".join(x["text"] for x in blocks if x["type"] == "text") != payload.get(
+        "text", ""
+    ):
+        raise ValueError("child response changed")
+
+    def keyed(items):
+        mapping = {x["tool_use_id"]: x["name"] for x in items}
+        if len(items) != len(mapping) or not all(mapping):
+            raise ValueError("duplicate tool identity")
+        return mapping
+
+    uses = [x["tool_use"] for x in blocks if x["type"] == "tool_use"]
+    results = [x["tool_result"] for x in blocks if x["type"] == "tool_result"]
+    if not keyed(uses) == keyed(results) == keyed(payload.get("tool_uses", [])):
+        raise ValueError("disconnected call")
+    out = {}
+    for result in results:
+        if result["name"] != "system_execute_sql":
+            continue
+        if result["status"] != "success":
+            raise ValueError("failed SQL")
+        (row,) = [x["json"] for x in result["content"] if x["type"] == "json"]
+        if not row.get("query_id") or not row.get("result_set"):
+            raise ValueError("unexecuted or incomplete SQL")
+        qid = row["query_id"]
+        data = row["result_set"]
+        meta = data["resultSetMetaData"]
+        if (
+            not qid
+            or qid in out
+            or data["statementHandle"] != qid
+            or meta["numRows"] != len(data["data"])
+            or not meta["rowType"]
+            or any(len(r) != len(meta["rowType"]) for r in data["data"])
+            or not row["sql"].strip()
+        ):
+            raise ValueError("partial or replayed SQL")
+        out[qid] = dict(
+            result_set=data, tool_use_id=result["tool_use_id"], sql=row["sql"]
+        )
+    if sorted((q, r["tool_use_id"]) for q, r in out.items()) != sorted(
+        (s["query_id"], s["tool_use_id"]) for s in payload.get("sql_sources", [])
+    ):
+        raise ValueError("SQL source mismatch")
+    return out
+
+
+def citation_proof(response, evidence, corpus):
+    """Join actual parent and specialist annotations to Search and approved revisions."""
+    (message,) = [
+        x
+        for x in evidence["sql"]["messages"]
+        if x["message_id"] == evidence["message"]
+        and x["request_id"] == evidence["child"] + "-assistant"
+    ]
+    blocks = message["message_payload"]["content"]
+
+    def citations(parts):
+        return [
+            a
+            for x in parts
+            if x["type"] == "text"
+            for a in x.get("annotations", [])
+            if a["type"] == "cortex_search_citation"
+        ]
+
+    annotations = citations(blocks)
+    if not annotations or annotations != citations(response["answer"]["content"]):
+        raise ValueError("missing or changed citations")
+    hits = {}
+    for block in blocks:
+        result = block.get("tool_result", {})
+        for part in result.get("content", []):
+            blob = part.get("json")
+            if not isinstance(blob, dict):
+                continue
+            for hit in blob.get("search_results", []):
+                if (
+                    result["status"] != "success"
+                    or not hit["id"]
+                    or hit["id"] in hits
+                    or hit["search_service_name"] != result["name"]
+                ):
+                    raise ValueError("search attribution")
+                hits[hit["id"]] = hit
+    verified = []
+    for item in annotations:
+        hit = hits[item["search_result_id"]]
+        if not hit["text"] or any(
+            hit[k] != item[k] for k in ("doc_id", "doc_title", "text")
+        ):
+            raise ValueError("substituted citation")
+        (doc,) = [x for x in corpus if x["doc"] == hit["doc_id"]]
+        if not hit["search_service_name"].endswith("_" + doc["scope"]):
+            raise ValueError("wrong service scope")
+        title = hit["doc_title"].split(" | ")
+        if (
+            len(title) != 6
+            or not title[0]
+            or title[1:3] != ["document=" + doc["doc"], "revision=" + doc["revision"]]
+            or title[4] != "sha256=" + doc["content_hash"]
+            or not (
+                re.fullmatch(r"location=(?:page|paragraph) [1-9]\d*", title[3])
+                and re.fullmatch(r"chunk=[a-f0-9]{64}", title[5])
+            )
+        ):
+            raise ValueError("unbound citation")
+        verified.append(
+            dict(
+                doc=doc["doc"],
+                revision=doc["revision"],
+                chunk=title[5][6:],
+                location=title[3][9:],
+                content_hash=doc["content_hash"],
+                hit=digest(hit),
+            )
+        )
+    return verified
+
+
+def route_proof(t, response, events, pins, *, thread=None):
     """Require unique parent and child spans and exact SQL, row and execution correspondence."""
     role = response["role"]
     master = response["name"]
@@ -80,7 +258,9 @@ def route_proof(t, response, events, pins):
     _, rows = bound(child)
     sql = [r for r in rows if r["event"] == "SqlExecution_SystemSQL"]
     verified = []
-    ids = [s["query_id"] for s in payload.get("sql_sources", [])]
+    ids = [s.get("query_id") for s in payload.get("sql_sources", [])]
+    if not all(ids):
+        raise ValueError("unidentified query")
     if sorted(ids) != sorted(x["sql_id"] for x in sql) or len(ids) != len(set(ids)):
         raise ValueError("missing SQL")
     if (
@@ -88,13 +268,33 @@ def route_proof(t, response, events, pins):
         and not ids
     ):
         raise ValueError("no query evidence")
+    persisted = thread_tables(payload, thread) if thread is not None else None
     for row in sql:
         q = query(row["sql_id"])
-        (table,) = [
+        tables = [
             x["table"]
             for x in payload.get("subagent_events", [])
             if x.get("table", {}).get("query_id") == q["query_id"]
         ]
+        if persisted is None:
+            (table,) = tables
+        else:
+            table = persisted[q["query_id"]]
+            if sha256(table["sql"].encode()).hexdigest() != q["sql_sha"]:
+                raise ValueError("SQL digest")
+            if tables:
+                (shown,) = tables
+                # Router display tables render SQL NULL as an empty cell.
+                # Compare in this direction only. Preserve typed NULLs for grading.
+                rows = table["result_set"]["data"]
+                display = [
+                    ["" if cell is None else cell for cell in row] for row in rows
+                ]
+                if (
+                    shown["result_set"]["data"] not in (rows, display)
+                    or shown["tool_use_id"] != table["tool_use_id"]
+                ):
+                    raise ValueError("conflicting displayed table")
         data = table["result_set"]["data"]
         if (
             q["rows_produced"] != row["nrows"]
@@ -113,5 +313,6 @@ def route_proof(t, response, events, pins):
         role=role,
         version=pins[child],
         queries=verified,
-        proof=[events[x]["query"] for x in (master, child, "history")],
+        proof=[events[x]["query"] for x in (master, child, "history")]
+        + ([thread["query"]] if thread is not None else []),
     )

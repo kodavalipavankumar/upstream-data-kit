@@ -9,7 +9,7 @@ const check=(ok,stage)=>{if(!ok) throw new Error("failed "+stage)};
 const nonce=()=>randomBytes(32).toString("base64url");
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
-export async function probe(origin,secret,send,expiry=true) {
+export async function probe(origin,secret,send,expiry=true,expectDrift=false) {
   const resource=origin+"/mcp";
   const request=(path,options={})=>send(origin+path,{...options,redirect:"manual"});
   const post=(path,form,headers={})=>request(path,{method:"POST",body:new URLSearchParams(form).toString(),
@@ -47,6 +47,15 @@ export async function probe(origin,secret,send,expiry=true) {
   check(initial.access_token && initial.expires_in && initial.refresh_token,"token exchange "+token.status);
   check((await (await mcp(initial.access_token,"initialize",{protocolVersion:"2025-06-18"})).json()).result?.capabilities?.tools,"initialize");
   const listing=await (await mcp(initial.access_token)).json();
+  if (expectDrift) {
+    check(listing.error?.code===-32003 && !listing.result,"changed tool listing");
+    const stale = await (await mcp(initial.access_token,"tools/call",
+      {name:"lookup_glossary",arguments:{term:"TVD"}})).json();
+    check(stale.error?.code===-32003 && !stale.result,"cached tool denied");
+    const revoked=await post("/token",{client_id:client.client_id,token:initial.access_token,token_type_hint:"access_token"});
+    check(revoked.ok && (await mcp(initial.access_token)).status===401,"drift token revoked");
+    return {discoveryDenied:true,cachedCallDenied:true,revoked:true};
+  }
   check(JSON.stringify(listing.result?.tools)===JSON.stringify(tools.map(x=>x.contract)),"contracts");
   for (const [name,args] of [["unlisted",{}],["lookup_glossary",{term:"TVD",extra:true}]]) {
     const rejected=await (await mcp(initial.access_token,"tools/call",{name,arguments:args})).json();
@@ -86,5 +95,5 @@ if(process.argv[1]?.endsWith("probe.js")) {
   for await(const chunk of process.stdin)key+=chunk;
   const url=new URL(process.argv[2]);
   check(url.protocol==="https:" && url.hostname.endsWith(".workers.dev") && !url.username && !url.password,"worker origin");
-  console.log(await probe(url.origin,key.trim(),fetch));
+  console.log(await probe(url.origin,key.trim(),fetch,process.argv[3]!=="drift",process.argv[3]==="drift"));
 }

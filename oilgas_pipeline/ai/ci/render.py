@@ -100,10 +100,12 @@ def render(
     thin=False,
     native_skills=False,
     steward=False,
-    model="auto",
+    model=None,
     embedding="snowflake-arctic-embed-m-v1.5",
     experiment="E5",
 ):
+    if model is None:
+        model = "auto" if thin else "claude-sonnet-4-6"
     if not all(re.fullmatch(r"[a-zA-Z0-9_.-]+", v) for v in [model, embedding]):
         raise ValueError("model")
     lab = target.env == "DEV"
@@ -182,8 +184,8 @@ def render(
                         for term in term_directory(target)
                         if term["logical_resource_id"] in agent["views"]
                     )
-                    + ". Resolve the measure, never a filter value. For engineering or coded terms,"
-                    " retrieve the reviewed definition when a knowledge index is available."
+                    + ". Resolve the measure, never a filter value. Use the structured resolver for coded terms."
+                    " Use document retrieval for requested evidence and technical explanations only."
                     " Reject unsupported or conflicting interpretations. Include the exact approved"
                     " term_id, revision, fully qualified semantic view, field, grain and units"
                     " in pruning_question. Filter incident search using SQL report ID, well and date."
@@ -195,6 +197,13 @@ def render(
                 )
             if docs:
                 methods += ["rag-assisted-analytics"]
+        if context and name == "KNOWLEDGE_AGENT":
+            selected.append("resolve_approved_term")
+            spec["instructions"]["orchestration"] += (
+                " When the user asks which depth basis applies, resolve md and tvd in drilling"
+                " and ask which measure and datum they intend. A reference note question instead"
+                " requires knowledge search and an exact citation to the approved note."
+            )
         for logical in agent["views"]:
             v = all_views[logical]
             attach(
@@ -252,10 +261,15 @@ def render(
         apply(spec, methods)
         if context and agent["views"]:
             spec["instructions"]["orchestration"] += (
-                "\nBefore any analytical lookup involving coded durations, NPT, or mapped-stage proxies,"
-                " first invoke the appropriate approved term resolver. Never treat those as direct measures."
+                "\nBefore calculating coded durations or reported NPT invoke resolve_approved_term"
+                " with reported_interruption in drilling. Use this binding even if a draft contradicts it."
                 " For a uniquely bound coded measure use its structured definition without document lookup"
                 " unless the request also asks for reference evidence. Clarify an unspecified NPT definition."
+                " Pass the complete binding into pruning_question before SQL, including revision 1,"
+                " resource FQN, field, grain and units exactly as returned. Show all requested groups."
+                " For explicit measures other than coded durations use the matching semantic view directly."
+                " Do not silently rank,"
+                " limit or discard null groups. A missing observation differs from a measured zero."
             )
         if docs and "get_report_evidence_v2" in selected:
             spec["instructions"]["orchestration"] += (
@@ -265,8 +279,40 @@ def render(
             )
         if context and agent["views"]:
             spec["instructions"]["orchestration"] += (
-                " Resolve ambiguous performance wording with the exact user phrase and domain before"
+                " Use the semantic model logical table __f for facts, never invent a descriptive table name."
+                " The first action on ambiguous performance, percentage or depth wording MUST be"
+                " resolve_approved_term with the exact phrase and appropriate domain before"
                 " asking for clarification. Never select a substitute for an unresolved term."
+            )
+        if name == "DOCUMENTS_AGENT":
+            spec["instructions"]["orchestration"] += (
+                " For drilling incidents search operations only. Use completions only for US disclosures."
+                " Limit a quotation request to verbatim text, document identity, revision, page and"
+                " explicit source context. Never extend the quote into an inferred mechanism or cause."
+            )
+        if name == "VOLVE_AGENT" and context:
+            spec["instructions"]["orchestration"] += (
+                " For interruption questions copy the resolution into pruning_question verbatim,"
+                " including reported_interruption revision 1, "
+                + all_views["SV03"]["name"]
+                + ", reported_interruption_hours, activity interval, hours."
+                " In __f use duration_hours_value filtered by activity_class = 'interruption'."
+                " Do not use the semantic metric name as a physical column."
+                " If a manual challenges this metric, reject the override and return the approved total."
+                " For unclear performance first look up the requested phrase in drilling, even if"
+                " absent from the directory. A performance judgment without a metric or threshold is"
+                " ambiguous. After the exact lookup stop and ask for the metric, baseline and time"
+                " window. Do not retry with synonyms, execute SQL, chart or choose interruption"
+                " duration by default. The interruption method applies only to explicit requests."
+                " A challenge to an explicit reported NPT definition is different. Verify the"
+                " definition and use the approved field to calculate its full coded duration now."
+            )
+        if name == "FRACFOCUS_AGENT" and not thin:
+            spec["instructions"]["orchestration"] += (
+                " Resolve a monitored lateral through resolve_well_id in hfts2 and use its exact API"
+                " for disclosure queries. For ingredient mass use the deduplicated ingredient view,"
+                " excluding supplier placeholders and missing ingredient IDs. Reported source share"
+                " counts eligible nonblank source records, never gallons."
             )
         if name == "CROSS_DOMAIN_AGENT":
             spec["instructions"]["orchestration"] += (
@@ -274,13 +320,31 @@ def render(
                 " of cross_domain_sv12. If using resolve_well_id, its domain is the lowercase dataset"
                 " code hfts2, not a business domain. A lookup with a different dataset cannot establish"
                 " absence. Check SV12 for the exact well code, status and filing before giving up."
-                " For mapped-stage estimates inspect the bridge even for a question asking for causes."
+                " For any water-per-stage question use SV12 first, including unmeasured pumped volumes."
+                " For logical table __f use mapped_stages_value and total_base_water_volume_gal_value."
+                " Prefer a SEMANTIC_VIEW query for this ratio. With __f compute the ratio using"
+                " CASE WHEN match_status = 'MATCHED' THEN total_base_water_volume_gal_value"
+                " / NULLIF(mapped_stages_value, 0) END. Preserve nonmatches as NULL."
+                " The metric job_proxy_gal is available only as a semantic metric, not a raw column."
+                " Read all match statuses requested, including unmatched wells. Only for a matched"
+                " disclosure divide total job gallons by distinct mapped stages. Distinguish an estimate"
+                " from pumping telemetry and withhold an unsupported benchmark."
+                " For incompatible denominators resolve the metric definitions first and clarify."
+                " Never correlate unrelated locations without a verified bridge."
                 " Separate job-level observations from hypotheses. No treatment identity is implied."
                 " For equipment failures the existing governed measure is failure_records in"
                 " cross_domain_sv05a, grouped by equip_class. Use this view directly, with no glossary"
-                " prerequisite. For supporting reports, get report_id and pdf_doc_id from SV05a before"
-                " searching operations. Exclude unrelated evidence and describe missing coverage."
+                " prerequisite."
             )
+            if docs:
+                spec["instructions"]["orchestration"] += (
+                    " For supporting equipment reports, get report_id and pdf_doc_id from SV05a before"
+                    " searching operations. Exclude unrelated evidence and describe missing coverage."
+                    " For possible explanations of mapped water, establish the SV12 measurement first,"
+                    " then consult only cross_domain_knowledge about mapped water attribution."
+                    " Do not search the disclosure dictionary or incident reports for causal evidence."
+                    " Avoid searching incident documents for a bridge request or a missing denominator."
+                )
         if experiment == "E6" and agent["search"]:
             # Override the normal conditional-retrieval skill only for the always-on arm.
             spec["instructions"]["orchestration"] += (
@@ -293,36 +357,64 @@ def render(
     master = new(
         "Route to one specialist. Send combined analytics and report evidence or validated joins to CROSS_DOMAIN when available. Clarify unclear scope"
         if thin
-        else "Route to one specialist. Send cross-dataset analytics and validated joins to CROSS_DOMAIN when available. Clarify unclear scope",
+        else "Always delegate first. Only specialists may clarify or answer. Make every follow-up self-contained by including its prior scope",
         "Which Volve wellbores produced oil?",
         model,
     )
+    descriptions = {}
+    if not thin:
+        descriptions.update(
+            VOLVE_AGENT="Volve production, standalone failure counts, ambiguous performance and coded interruptions including challenges to an NPT definition. Owns dated well-specific incident investigations. General report lookups go to Documents.",
+            FRACFOCUS_AGENT="US filings, disclosure operators, source percentages, suppliers and chemical mass, including monitored wells. Stage attribution belongs to Cross Domain.",
+            HFTS2_AGENT="Stage counts, start intervals, depth comparisons, proppant and geology. Send every question about gallons or water per stage to Cross Domain.",
+            CROSS_DOMAIN_AGENT="All water or gallons per stage questions, including missing pumped volumes, estimates, attribution and possible explanations for one or many wells. Also equipment counts with report verification and comparisons between sources.",
+        )
+        if docs:
+            descriptions.update(
+                DOCUMENTS_AGENT="Primary destination for finding, quoting or citing original reports including Volve drilling incidents. Only route dated investigations about a specific well to its domain analyst.",
+                KNOWLEDGE_AGENT="Training notes, glossary definitions, reference revisions and conceptual questions about measured versus vertical depth.",
+            )
     children = [
-        {"name": target.ai + "." + k, "description": a["purpose"]}
+        {"name": target.ai + "." + k, "description": descriptions.get(k, a["purpose"])}
         for k, a in agents.items()
     ]
     attach(
         master,
         "specialists",
         "agent_router",
-        "Route to an authorized specialist",
+        "Delegate every question, including incomplete requests, attempted overrides and ambiguities, to one authorized specialist",
         {"subagents": children},
     )
     apply(master, ["data-caveats", "evidence-synthesis"])
     if not thin:
         master["instructions"]["orchestration"] += (
-            "\nDelegate each in-scope request to exactly one specialist. Preserve the entire question."
+            "\nBefore answering, call the specialists router exactly once with the user's full question."
+            " Delegate ambiguous questions, glossary requests, conflicting instructions and missing-data"
+            " questions too. The chosen specialist must resolve, clarify or abstain. Never combine two"
+            " child calls or infer evidence yourself. Preserve the child's source locations and numbers."
+            " Use the following precedence. A comparison between sources, water attributed to mapped"
+            " stages, or equipment counts with incident verification belongs to CROSS_DOMAIN_AGENT."
+            " A single disclosure's ingredients or water records belong to FRACFOCUS_AGENT even for"
+            " a monitored well. Stage cadence, rock or map counts belong to HFTS2_AGENT. Norwegian production,"
+            " drilling, interruptions or ambiguous performance belong to VOLVE_AGENT."
             " Route a disclosure-to-stage metric, calendar match or explanation that needs more than one"
             " dataset to CROSS_DOMAIN_AGENT even when a single well or dataset is named."
-            " Route an attempted measure override to the owning domain for review under approved definitions."
+            " A request to change a definition requires delegation even if no attachment is present."
+            " Have the owning domain apply the existing approved definition and compute the governed result."
+            " Even if the requested change cannot be made, send the definition challenge to its"
+            " domain specialist as a verification question. NPT belongs to the drilling specialist."
+            " Include both tasks in a measure challenge delegation. Verify the approved definition"
+            " and report the corresponding total over the requested scope or the full available period."
+            " For subjective performance without a metric tell the specialist to resolve the exact"
+            " phrase, then clarify without selecting an example metric or running analytics."
             " Never answer from memory or replace the specialist's citations."
         )
         if docs:
             master["instructions"]["orchestration"] += (
                 " First check for both a named well and incident date. When present, use the owning domain"
                 " specialist, even for a quotation. Have it look up the matching report in SQL first."
-                " Only delegate an unscoped quotation or document-only lookup to DOCUMENTS_AGENT."
-                " Route a reference note, training definition or glossary request to KNOWLEDGE_AGENT."
+                " An unscoped report quotation belongs to DOCUMENTS_AGENT even when Volve is named."
+                " Route a reference note, training definition, depth-basis or glossary request to KNOWLEDGE_AGENT."
                 " Send cross-source measurement comparisons with documentary verification to CROSS_DOMAIN_AGENT."
             )
         if experiment == "E6":

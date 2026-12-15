@@ -102,8 +102,24 @@ def grants(a, t, permissions):
 
 
 @contextmanager
+def search_owner(a, t):
+    """Keep the validator separate from the owner of the search services."""
+    if t.env == "DEV":
+        with principal(a, "DEV_CI") as (owner, _):
+            yield owner
+    elif t.env == "PROD" and t.release != "R0001":
+        from ops.session import session
+
+        with session() as owner:
+            owner.switch("RELEASE_OWNER")
+            yield owner
+    else:
+        raise PermissionError("environment")
+
+
+@contextmanager
 def serving(owner, t, budget, op):
-    if owner.role != ("OILGAS_PROD_DEPLOY" if t.env == "PROD" else "OILGAS_DEV_CI"):
+    if owner.role != ("OILGAS_RELEASE_OWNER" if t.env == "PROD" else "OILGAS_DEV_CI"):
         raise PermissionError("service owner")
     states = owner.rows("show cortex search services in schema " + t.ai)
     if {x["name"] for x in states} != set(SEARCH) or any(
@@ -144,7 +160,7 @@ def run_batch(a, b, t, versions, op, jobs, seconds=570):
     prod = t.env == "PROD"
     with (
         grants(a, t, objects(t, versions)) as rights,
-        principal(a, "PROD_DEPLOY" if prod else "DEV_CI") as (owner, _),
+        search_owner(a, t) as owner,
         principal(a, "VALIDATOR" if prod else "DEV_VALIDATOR") as (v, _),
     ):
         record = {"grants": rights, "before": defaults(v, t, versions), "attempts": []}
