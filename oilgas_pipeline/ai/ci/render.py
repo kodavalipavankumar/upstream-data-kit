@@ -200,7 +200,8 @@ def render(
                     {
                         "search_service": target.ai + "." + services[service][0],
                         "max_results": "5",
-                        "title_column": "TITLE",
+                        "title_column": "CITATION_TITLE",
+                        "id_column": "CHUNK_ID",
                     },
                 )
             if experiment == "E6" and agent["search"]:

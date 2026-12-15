@@ -4,4 +4,5 @@ CREATE CORTEX SEARCH SERVICE {{ fqn }}
   WAREHOUSE = {{ warehouse }}
   TARGET_LAG = '12 hours'
   EMBEDDING_MODEL = '{{ embedding }}'
-  AS SELECT * FROM {{ source }};
+  AS SELECT *, concat_ws(' | ', title, doc_id, revision_id, location, content_hash) AS CITATION_TITLE
+  FROM {{ source }};

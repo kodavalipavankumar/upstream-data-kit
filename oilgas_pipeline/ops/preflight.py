@@ -94,6 +94,7 @@ def role_audit(r):
             "DEV_CI",
             "DEV_AUTHOR",
             "DEV_VALIDATOR",
+            "DEV_COMPARE",
             "PROD_DEPLOY",
             "PROD_CONSUMER",
             "VALIDATOR",

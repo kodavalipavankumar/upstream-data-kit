@@ -32,7 +32,7 @@ get_data_coverage:
   description: Source quality flags for one dataset, without adding overlapping counts
   args: {source_name: string}
   query: |
-    select * from {{ mart }}.rpt_data_quality_checks where dataset=:source_name order by check_name limit 20
+    select * from {{ mart }}.rpt_data_quality_checks where upper(dataset)=upper(trim(:source_name)) order by check_name limit 20
 resolve_approved_term:
   description: Exact approved domain term and metric binding. Clarify zero or multiple results
   args: {term: string, domain_name: string}

@@ -35,7 +35,20 @@ def principal(admin, role):
         )
     ):
         raise PermissionError("not an inactive project-only identity")
-    if [x["role"] for x in admin.rows(f"show grants to user {user}")] != [name]:
+    # Cortex may initialize a private user database. Permit only those four intrinsic grants.
+    home = "USER$" + user
+    implicit = {
+        ("DATABASE", home, "USAGE"),
+        ("DATABASE", home, "CREATE SCHEMA"),
+        ("SCHEMA", home + ".LOCAL", "OWNERSHIP"),
+        ("SCHEMA", home + ".PUBLIC", "OWNERSHIP"),
+    }
+    grants = admin.rows(f"show grants to user {user}")
+    if [
+        x["role"]
+        for x in grants
+        if (x["granted_on"], x["name"], x["privilege"]) not in implicit
+    ] != [name]:
         raise PermissionError("unexpected privileges")
     key = rsa.generate_private_key(65537, 2048)
     public = b64encode(
