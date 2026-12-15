@@ -9,6 +9,11 @@
 *.pem
 *.key
 *.pfx
+*.dpapi
+**/.wrangler/
+**/node_modules/
+**/wrangler.local.toml
+**/.dev.vars*
 *.log
 *.pdf
 .env*

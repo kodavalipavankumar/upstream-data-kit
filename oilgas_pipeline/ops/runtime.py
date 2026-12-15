@@ -18,7 +18,7 @@ from ai.release.snapshot import sha
 
 
 @contextmanager
-def principal(admin, role):
+def principal(admin, role, *, server_bindings=False):
     if role not in SERVICES or admin.role != "ACCOUNTADMIN":
         raise PermissionError("unknown role")
     name = "OILGAS_" + role
@@ -71,9 +71,10 @@ def principal(admin, role):
             user=user,
             role=name,
             private_key=der,
+            paramstyle='qmark' if server_bindings else 'pyformat',
             warehouse=wh,
             login_timeout=20,
-            network_timeout=60,
+            network_timeout=120,
             enable_server_session_keep_alive_auto_detection=False,
             session_parameters={
                 "QUERY_TAG": "OILGAS_V3_" + role,
@@ -189,14 +190,34 @@ def build(
             args.extend(["--exclude", "path:models/semantic"])
         if select:
             args.extend(["--select", *select])
-        result = subprocess.run(
+        # Parsing the complete graph may outlast the 60-second idle timer.
+        # Avoid auto-resume. Keep this window active only while the build runs.
+        with subprocess.Popen(
             args,
             cwd=checkout / "dbt",
             env=env,
-            capture_output=True,
-            timeout=max(1, run.deadline - time.monotonic()),
-        )
-        lines = result.stdout.decode("utf8", "replace").splitlines()
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as proc:
+            try:
+                while True:
+                    remaining = run.deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("dbt window elapsed")
+                    try:
+                        stdout, _ = proc.communicate(timeout=min(25, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        run.sql(
+                            "select hash_agg(*) from OILGAS_BRONZE.CONTROL.SOURCE_FILE",
+                            "build source check",
+                        ).fetchone()
+            except BaseException:
+                proc.kill()
+                proc.communicate()
+                raise
+        result = proc
+        lines = stdout.decode("utf8", "replace").splitlines()
         print(
             "dbt", result.returncode, [line[:250] for line in lines if "PASS=" in line]
         )

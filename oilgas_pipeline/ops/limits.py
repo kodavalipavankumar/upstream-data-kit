@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+import json
 import time
 import re
 import sqlite3
@@ -21,7 +22,7 @@ class Budget:
         if expires.tzinfo is None:
             raise ValueError("require absolute expiry")
         self.expires = expires
-        self.limit = min(5000, int(Decimal(str(verified_available)) * 1000)) - 1000
+        self.limit = int(Decimal(str(verified_available)) * 1000) - 1000
         if self.limit <= 0:
             raise PermissionError("insufficient headroom")
         self.path = Path(path)
@@ -30,6 +31,49 @@ class Budget:
             db.execute(
                 "create table if not exists reservations (operation text primary key, category text, amount integer, recorded default current_timestamp)"
             )
+
+    @classmethod
+    def from_trial(cls, receipt, rates, path=OUT / "allowance.sqlite"):
+        """Charge the full unsettled ledger against the latest free balance.
+        This deliberately counts already billed project costs twice until settled.
+        """
+        from datetime import timedelta
+
+        balance = json.loads(Path(receipt).read_bytes())
+        rate_sheet = json.loads(Path(rates).read_bytes())
+        row = balance["rows"][0]
+        observed = datetime.fromisoformat(row["observed_at"])
+        now = datetime.now(timezone.utc)
+        if (
+            not balance["query"]
+            or not rate_sheet["query"]
+            or observed > now
+            or row["date"] != observed.date().isoformat()
+            or row["currency"] != "USD"
+            or any(
+                Decimal(row[k]) != 0
+                for k in ("capacity_balance", "on_demand_consumption_balance")
+            )
+        ):
+            raise PermissionError("unverified free trial")
+        prices = {
+            q["service_type"]: Decimal(q["effective_rate"])
+            for q in rate_sheet["rows"]
+            if q["currency"] == "USD"
+            and q["date"] == row["date"]
+            and q["rating_type"] == "COMPUTE"
+        }
+        if (
+            not {"WAREHOUSE_METERING", "AI_SERVICES"} <= prices.keys()
+            or min(prices.values()) <= 0
+        ):
+            raise PermissionError("missing compute rates")
+        available = Decimal(row["free_usage_balance"]) / max(prices.values())
+        if not available.is_finite() or available <= 1:
+            raise PermissionError("free entitlement exhausted")
+        b = cls(available, observed + timedelta(days=1), path)
+        b.pooled = True
+        return b
 
     @contextmanager
     def connection(self):
@@ -90,6 +134,8 @@ class Budget:
                 ):
                     raise ValueError("invalid service settlement")
                 totals[category] -= original - estimate
+        if getattr(self, "pooled", False):
+            caps = dict.fromkeys(CAPS, self.limit)
         return totals, caps
 
     def reconcile_idle(self, r):
@@ -139,7 +185,7 @@ class Budget:
                     or service["serving_state"] != "SUSPENDED"
                 ):
                     raise PermissionError("active project service")
-            usage = Decimal(check_monitor(r)["used_credits"])
+            usage = Decimal(check_monitor(r, self)["used_credits"])
             from decimal import ROUND_CEILING
 
             if not usage.is_finite() or usage < 0:
@@ -183,13 +229,27 @@ class Budget:
             return self.exposure(db)[0]
 
 
-def check_monitor(r):
+def check_monitor(r, budget=None):
+    expanded = budget is not None and getattr(budget, "pooled", False)
     monitors = [
         m for m in r.rows("show resource monitors") if m["name"] == "OILGAS_V3_LIMIT"
     ]
     if (
         len(monitors) != 1
-        or Decimal(monitors[0]["credit_quota"]) != 2
+        or (not expanded and Decimal(monitors[0]["credit_quota"]) != 2)
+        or (
+            expanded
+            and not 2
+            <= Decimal(monitors[0]["credit_quota"])
+            <= Decimal(budget.limit) / 1000
+        )
+        or (
+            expanded
+            and (
+                monitors[0]["suspend_at"] != "75%"
+                or monitors[0]["suspend_immediately_at"] != "90%"
+            )
+        )
         or Decimal(monitors[0]["remaining_credits"]) < Decimal("0.5")
         or monitors[0]["frequency"] != "NEVER"
     ):
@@ -224,7 +284,12 @@ def warehouse(r, budget, operation, role, seconds=120, kind="QUERY", *, service=
             != (identity + "_SVC", identity)
         ):
             raise PermissionError("warehouse service")
-    check_monitor(r)
+    monitor = check_monitor(r, budget)
+    if getattr(budget, "pooled", False):
+        required = Decimal(seconds + 150) / 3600
+        threshold = Decimal(monitor["credit_quota"]) * Decimal("0.75")
+        if Decimal(monitor["used_credits"]) + required >= threshold:
+            raise PermissionError("window would cross monitor suspension")
     wh = [w for w in r.rows("show warehouses") if w["name"] == name]
     if (
         len(wh) != 1

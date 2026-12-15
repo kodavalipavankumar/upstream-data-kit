@@ -23,6 +23,14 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: dbt deps --project-dir dbt --profiles-dir dbt --target local
+      - name: Test synthetic MCP provider with isolated KV
+        working-directory: oilgas_pipeline/mcp_worker
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          npm ci --ignore-scripts --no-audit
+          npm run check
+          npm test
       - run: python -m ai.ci.check
       - run: python -m unittest discover -s tests
       - run: python -m ai.ci.targets

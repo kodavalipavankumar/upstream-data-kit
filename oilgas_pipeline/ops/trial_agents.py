@@ -83,7 +83,9 @@ def ask(r, t, budget, op, name, version, question, cap=95):
     budget.reserve(op, "inference", cap)
     start = time.monotonic()
     data = r.sql(
-        "select snowflake.cortex.data_agent_run(%s,%s)",
+        "select snowflake.cortex.data_agent_run(?,?)"
+        if getattr(getattr(r, "con", None), "is_pyformat", True) is False
+        else "select snowflake.cortex.data_agent_run(%s,%s)",
         params=(t.ai + "." + name + "!" + version, json.dumps(body)),
     ).fetchone()[0]
     elapsed = time.monotonic() - start

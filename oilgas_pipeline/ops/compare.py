@@ -13,6 +13,7 @@ import yaml
 from ai.ci.semantic import Target, views
 from ai.release.snapshot import digest
 from ops.native import project
+from ops.lab import install
 from ops.session import sf
 
 ROLE = "OILGAS_DEV_COMPARE"
@@ -47,6 +48,8 @@ def token():
 
 def main():
     t = Target("DEV", os.environ["RELEASE_ID"])
+    if t.release == "R0001":
+        raise PermissionError("retired")
     account = os.environ["SNOWFLAKE_ACCOUNT"]
     docs = project(t)
     args = dict(
@@ -145,6 +148,8 @@ def main():
             if len(results) != 2 or any(x["status"] != "success" for x in results):
                 raise ValueError("dbt incomplete")
             print("dbt models", len(results))
+        for path in ("SQLJOB", "DBTJOB"):
+            install(c, t, path)
         for v in definitions:
             query = re.search(r"SQL '(SELECT [^']+)'", v["ddl"])[1]
             hashes = []

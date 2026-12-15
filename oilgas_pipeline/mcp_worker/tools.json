@@ -1,0 +1,47 @@
+[
+  {
+    "contract": {
+      "name": "lookup_glossary",
+      "description": "Read synthetic training content by exact term",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "term"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "values": {
+      "TVD": "True vertical depth",
+      "MD": "Measured depth"
+    }
+  },
+  {
+    "contract": {
+      "name": "get_reference",
+      "description": "Read synthetic training content by exact doc_id",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "doc_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "values": {
+      "depth-v1": "Measured depth follows the path. Check datum and units."
+    }
+  }
+]

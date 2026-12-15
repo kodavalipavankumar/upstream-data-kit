@@ -12,7 +12,7 @@ from ai.release.snapshot import canonical
 from ops.session import OUT
 
 
-def evaluate(r, der, t, budget, attempt, *, analyst=True):
+def client(r, der, t, attempt):
     if t.env != "DEV" or r.role != "OILGAS_DEV_VALIDATOR" or not attempt.isidentifier():
         raise PermissionError("read-only DEV session")
     host = r.con.host
@@ -75,6 +75,11 @@ def evaluate(r, der, t, budget, attempt, *, analyst=True):
             return obj
         return {}
 
+    return post
+
+
+def evaluate(r, der, t, budget, attempt, *, analyst=True):
+    post = client(r, der, t, attempt)
     path = f"databases/{t.db}/schemas/AI_{t.release}/mcp-servers/OILGAS_MCP_{t.release}"
     listing = post(
         path, {"id": 1, "jsonrpc": "2.0", "method": "tools/list", "params": {}}, "list"
