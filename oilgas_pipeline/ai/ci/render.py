@@ -175,7 +175,13 @@ def render(
                 prefix + logical.lower(),
                 "cortex_analyst_text_to_sql",
                 v["description"],
-                {"semantic_view": v["name"]},
+                {
+                    "semantic_view": v["name"],
+                    "execution_environment": {
+                        "type": "warehouse",
+                        "warehouse": warehouse,
+                    },
+                },
             )
         if docs:
             methods += [

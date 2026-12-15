@@ -138,6 +138,8 @@ class Candidate:
             before = current()
             if "VERSION$1" not in before:
                 raise ValueError("unexpected initial version")
+            self.run("commit_live", f"ALTER AGENT {fqn} COMMIT")
+            before = current()
             self.run(
                 "import",
                 f"ALTER AGENT {fqn} ADD VERSION FROM {self.stage}/rendered/agents/{folder}/",
