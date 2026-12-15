@@ -30,10 +30,29 @@ class Boundaries(TestCase):
         with self.assertRaises(ValueError):
             custom(t, "resolve_well_id", dict(config, datasets=["volve'"]))
         queries = verified_queries(t)
-        self.assertEqual(len(queries), 22)
+        self.assertEqual(len(queries), 23)
+        self.assertIn("f.produced_record_share", queries["SV08_2"])
         self.assertIn("ORDER BY period_water_cut", queries["SV01_2"])
         self.assertIn("w.hfts_well_id", queries["SV07"])
         self.assertIn("ingredient_records > 0", queries["SV07"])
+
+    def test_source_share_precision_and_coverage(self):
+        import duckdb
+        from ai.ci.semantic import views
+
+        expr = views(Target("DEV", "R0006"))["SV08"]["metrics"]["produced_record_share"]
+        self.assertIn("as double)/nullif", expr)
+        with duckdb.connect() as conn:
+            conn.execute("create table f(date_quality varchar, water_source varchar)")
+            query = "select " + expr + " from f"
+            conn.execute(
+                "insert into f values ('ok',null),('ok','  '),('invalid','produced')"
+            )
+            self.assertIsNone(conn.execute(query).fetchone()[0])
+            conn.execute(
+                "insert into f values ('ok','Produced'),('ok','fresh'),('ok','other')"
+            )
+            self.assertAlmostEqual(conn.execute(query).fetchone()[0], 1 / 3, places=12)
 
     def test_immutable_subject(self):
         from ops.account import identity

@@ -21,14 +21,18 @@ DIMENSIONS (
 )
 METRICS (
     f.source_records AS count(case when f.date_quality='ok' and nullif(trim(f.water_source),'') is not null then f.water_source_id end) WITH SYNONYMS ('source records'),
-    f.produced_record_share AS avg(case when f.date_quality='ok' and nullif(trim(f.water_source),'') is not null then case when f.water_source ilike '%produced%' then cast(1 as double) else 0 end end),
+    f.produced_record_share AS cast(count(case when f.date_quality='ok' and f.water_source ilike '%produced%' then 1 end) as double)/nullif(count(case when f.date_quality='ok' and nullif(trim(f.water_source),'') is not null then 1 end),0),
     f.disclosures AS count(distinct case when f.date_quality='ok' and nullif(trim(f.water_source),'') is not null then f.disclosure_id end)
 )
-COMMENT = 'Produced water share counts reported source records'
+COMMENT = 'Produced water share counts reported source records. Use the declared produced_record_share metric at full precision. For physical SQL cast the numerator count to DOUBLE before division. A fixed point average rounds the fraction.'
 AI_SQL_GENERATION 'Produced water share counts reported source records. Volume share is unavailable. Preserve NULLs and identify coverage.'
 AI_VERIFIED_QUERIES (
     by_water_source_id AS (
         QUESTION 'Show source records by water source id'
         SQL 'SELECT * FROM SEMANTIC_VIEW({{ this }} DIMENSIONS f.water_source_id METRICS f.source_records)'
+    ),
+    share_by_state AS (
+        QUESTION 'Compare produced water source record fractions and reporting coverage by state'
+        SQL 'SELECT * FROM SEMANTIC_VIEW({{ this }} DIMENSIONS f.state_name METRICS f.source_records, f.produced_record_share)'
     )
 )
