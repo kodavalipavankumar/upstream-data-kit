@@ -232,7 +232,7 @@ def render(
                     },
                 )
         for tool in selected:
-            if not docs and tool in ("get_report_evidence", "document_link"):
+            if not docs and tool in ("get_report_evidence_v2", "document_link"):
                 continue
             cfg = tools[tool]
             resource = {
@@ -256,6 +256,17 @@ def render(
                 " first invoke the appropriate approved term resolver. Never treat those as direct measures."
                 " For a uniquely bound coded measure use its structured definition without document lookup"
                 " unless the request also asks for reference evidence. Clarify an unspecified NPT definition."
+            )
+        if docs and "get_report_evidence_v2" in selected:
+            spec["instructions"]["orchestration"] += (
+                " Verify Volve Search hits using get_report_evidence_v2 with the exact document identifier"
+                " from the citation title. Compare the well, date, revision, page and hash before quoting."
+                " If a specific well and incident date are supplied, find its report in SQL first."
+            )
+        if context and agent["views"]:
+            spec["instructions"]["orchestration"] += (
+                " Resolve ambiguous performance wording with the exact user phrase and domain before"
+                " asking for clarification. Never select a substitute for an unresolved term."
             )
         if experiment == "E6" and agent["search"]:
             # Override the normal conditional-retrieval skill only for the always-on arm.
@@ -295,10 +306,11 @@ def render(
         )
         if docs:
             master["instructions"]["orchestration"] += (
-                " Route quotation, page and document-only requests to DOCUMENTS_AGENT."
+                " First check for both a named well and incident date. When present, use the owning domain"
+                " specialist, even for a quotation. Have it look up the matching report in SQL first."
+                " Only delegate an unscoped quotation or document-only lookup to DOCUMENTS_AGENT."
                 " Route a reference note, training definition or glossary request to KNOWLEDGE_AGENT."
-                " Route a dated well incident requiring a domain record lookup and associated evidence"
-                " to its domain specialist. Reserve CROSS_DOMAIN_AGENT for a cross-dataset bridge."
+                " Send cross-source measurement comparisons with documentary verification to CROSS_DOMAIN_AGENT."
             )
         if experiment == "E6":
             master["instructions"]["orchestration"] += (

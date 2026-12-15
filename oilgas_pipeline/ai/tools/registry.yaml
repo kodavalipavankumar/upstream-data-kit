@@ -40,12 +40,15 @@ resolve_approved_term:
     select term_id,definition,revision,logical_resource_id,field,grain,units,source,role_scope from {{ knowledge }}.glossary
     where role_scope='structured' and domain=:domain_name and (lower(trim(:term)) in (lower(term_id),lower(label))
     or array_contains(lower(trim(:term))::variant,split(lower(synonyms),'|'))) order by term_id limit 4
-get_report_evidence:
-  description: Approved Volve report evidence with exact page and revision. Verify original before quoting
+get_report_evidence_v2:
+  description: Read an approved Volve report by exact DOC_ID from Search or exact DDR_REPORT_ID from SQL. Never pass a printed report number. Match the original page and revision before quoting.
   args: {report: string}
   query: |
-    select doc_id,revision_id,content_hash,well_key,report_date,title,page_number,chunk_id,left(chunk_text,800) as excerpt
-    from {{ knowledge }}.operations_doc_source where ddr_report_id=:report order by page_number,chunk_index limit 5
+    select ddr_report_id,doc_id,revision_id,content_hash,well_key,report_date,title,page_number,chunk_id,left(chunk_text,800) as excerpt
+    from {{ knowledge }}.operations_doc_source
+    where ddr_report_id=:report or doc_id=:report
+    qualify min(doc_id) over ()=max(doc_id) over () and min(ddr_report_id) over ()=max(ddr_report_id) over ()
+    order by page_number,chunk_index,chunk_id limit 5
 document_link:
   description: Stage URL for an approved operational report ID under caller privileges
   args: {document: string}
