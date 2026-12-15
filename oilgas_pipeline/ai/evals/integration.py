@@ -73,6 +73,46 @@ def passage(con, key, where, args):
     return chunk, metadata
 
 
+def fixture_plan(*agents):
+    """Explicit offline wiring for local evidence tests. No routing score."""
+
+    def make(request, question, names, remaining, packet, previous):
+        tasks = []
+        for i, name in enumerate(agents):
+            dependent = name == "DOCUMENTS_AGENT" and "VOLVE_AGENT" in agents
+            tasks.append(
+                dict(
+                    id="t" + str(i),
+                    agent=name,
+                    objective="Collect domain evidence",
+                    inputs=["question"] + (["prior_evidence"] if dependent else []),
+                    dependencies=["t0"] if dependent else [],
+                    condition="on_success" if dependent else "always",
+                    retry="once_on_timeout",
+                    evidence={
+                        "DOCUMENTS_AGENT": "observation",
+                        "KNOWLEDGE_AGENT": "reference",
+                    }.get(name, "measurement"),
+                    output="evidence_v1",
+                )
+            )
+        return dict(
+            request=request,
+            tasks=tasks,
+            decision="execute" if agents else "clarify",
+            synthesis="mapped_water_proxy"
+            if "FRACFOCUS_AGENT" in agents and "HFTS2_AGENT" in agents
+            else (
+                "incident"
+                if "DOCUMENTS_AGENT" in agents and "VOLVE_AGENT" in agents
+                else "report"
+            ),
+            termination="all_terminal",
+        )
+
+    return make
+
+
 async def run():
     t = Target("DEV", "R0001")
     d = observe(t.release)
@@ -145,12 +185,11 @@ async def run():
                     (report,),
                 )
             if name == "DOCUMENTS_AGENT":
-                if task.startswith("Only these report IDs and well "):
+                if "Validated inputs " in task:
                     import json
 
-                    (rid,), well, (day,) = json.loads(
-                        task.removeprefix("Only these report IDs and well ")
-                    )
+                    x = json.loads(task.split("Validated inputs ")[1])[0]
+                    (rid,), well, (day,) = x["sources"], x["entity"], x["period"]
                     where = "e.ddr_report_id=? and e.well_key=? and e.report_date=? and e.chunk_text ilike ?"
                     args = [rid, well, day, "%stuck pipe%"]
                 else:
@@ -245,6 +284,7 @@ async def run():
                 records.get,
                 packet=context,
                 bridge=bridge,
+                planner=fixture_plan(*names),
             )
             evidence = result["evidence"]
             if (
@@ -259,7 +299,12 @@ async def run():
                 raise ValueError("incorrect proxy")
             print("PASS local", ", ".join(names), result["calls"], "calls")
         denied = await answer(
-            "What is TVD?", manifest, {"VOLVE_AGENT"}, call, records.get
+            "What is TVD?",
+            manifest,
+            set(),
+            call,
+            records.get,
+            planner=fixture_plan("KNOWLEDGE_AGENT"),
         )
         if denied["status"] != "DENIED" or denied["calls"] != 0:
             raise ValueError("authorization")

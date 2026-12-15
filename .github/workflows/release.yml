@@ -1,4 +1,4 @@
-name: Reviewed DEV candidate
+name: Full DEV candidate
 on:
   workflow_dispatch:
     inputs:
@@ -10,7 +10,7 @@ on:
         type: string
       mode:
         type: choice
-        options: [dbt, sql]
+        options: [dbt]
         required: true
 permissions: {}
 concurrency:
@@ -51,4 +51,5 @@ jobs:
           OILGAS_AUDIENCE: oilgas-dev-${{ github.repository_id }}
           OILGAS_DEV_ALLOWED: ${{ vars.OILGAS_DEV_ALLOWED }}
           SNAPSHOT: ${{ vars.SNAPSHOT }}
+          CORPUS: ${{ vars.CORPUS }}
           AS_OF: ${{ vars.AS_OF }}

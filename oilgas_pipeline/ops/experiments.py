@@ -109,45 +109,115 @@ def install(run, t, arm, attempt):
 
 
 def tasks(job):
-    from ai.orchestration.explicit import plan
-
-    question = catalog()[0][job["case"]]["question"]
-    if job["topology"] != "explicit":
-        return [(endpoint(job), question)]
-    requests = plan(question)
-    if job["case"] == "OG043":
-        requests["KNOWLEDGE_AGENT"] = (
-            "General engineering context only. Do not infer a cause"
+    if job["topology"] == "explicit":
+        raise ValueError(
+            "explicit comparisons require Investigation.execute with authorized measurement contracts"
         )
-    return [
-        (job["experiment"] + "_" + name, task + ". " + question)
-        for name, task in requests.items()
-    ]
+    question = catalog()[0][job["case"]].get("question")
+    if not question:
+        raise PermissionError("protected catalog unavailable")
+    return [(endpoint(job), question)]
 
 
-def collect(a, t, b, versions, op, indices, seconds=590):
-    """Observe real DEV calls on separate sessions. Never infer correctness from HTTP or SQL success."""
+def verify_seal(run, t, versions, seal):
+    """Rebind each batch to the stored protected release and independent inventory."""
+    from ai.control_plane.evidence import PLANE
+
+    if run.role != "OILGAS_RELEASE_OWNER" or t.env != "PROD" or t.release == "R0001":
+        raise PermissionError("sealed evaluation")
+    (row,) = run.sql(
+        f"select digest,definition from {PLANE}SEALED_RELEASE_MANIFEST where release_id=%s",
+        params=(t.release,),
+    ).fetchall()
+    checksum, body = row
+    item = json.loads(body) if isinstance(body, str) else body
+    inventory = seal["inventory"]
+    if (
+        not (digest(item) == checksum == seal["digest"])
+        or not item["sealed"]
+        or not item["ready"]
+        or item["environment"] != "PROD"
+        or item["release"] != t.release
+        or item["master_version"] != versions["MASTER_ORCHESTRATOR"]
+        or item["inventory"] != digest(inventory)
+        or versions != inventory["versions"]
+    ):
+        raise PermissionError("changed release")
+    proof = dict(manifest=checksum, query=run.cur.sfqid)
+    (valid,) = run.sql(
+        f"""select count(*) from {PLANE}DATA_SNAPSHOT_INVENTORY
+        where snapshot_hash=%s and frozen and not exists (
+          select 1 from {PLANE}CURRENT_REVOCATIONS r where r.object_hash in (%s,%s,%s)
+          or array_contains(to_variant(r.object_hash),parse_json(%s)::array))""",
+        params=(
+            item["source"],
+            checksum,
+            item["source"],
+            item["corpus"],
+            json.dumps(item["dependencies"]),
+        ),
+    ).fetchone()
+    if valid != 1:
+        raise PermissionError("revoked or missing snapshot")
+    proof["current"] = run.cur.sfqid
+    return proof
+
+
+def collect(a, t, b, versions, op, indices, seconds=590, *, seal=None):
+    """Collect isolated DEV comparisons or ordinary single-turn cases on a sealed graph."""
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
     import os
     import time
     from threading import Event
-    from ops.campaign import objects, grants, serving, defaults
+    from ops.campaign import objects, grants, serving, defaults, search_owner
     from ops.runtime import principal
     from ops.session import Run, sf, safe_message
     from ops.trial_agents import ask
     from ops.limits import warehouse
     from ops.traces import monitor_sql, read_child
 
-    jobs = assignments()
-    if t.env != "DEV" or not op.isidentifier() or len(indices) != len(set(indices)):
+    prod = t.env == "PROD"
+    jobs = list(matrix(release=True)) if prod else assignments()
+    if prod:
+        from ai.release.closure import CORE, ROOT_AGENT
+
+        if t.release == "R0001" or set(versions) != CORE | {ROOT_AGENT} or not seal:
+            raise PermissionError("incomplete protected release")
+        frozen = [
+            json.loads(row)
+            for row in (OUT.parent / "optimized-primary.jsonl")
+            .read_bytes()
+            .splitlines()
+        ]
+        if len(jobs) != 60 or sorted(map(digest, jobs)) != sorted(map(digest, frozen)):
+            raise ValueError("frozen primary mismatch")
+        jobs = frozen
+    if (
+        not op.isidentifier()
+        or not indices
+        or len(indices) != len(set(indices))
+        or any(type(i) is not int or not 0 <= i < len(jobs) for i in indices)
+    ):
         raise ValueError("scope")
     work = []
     for index in indices:
         job = jobs[index]
         if job["role"] != "consumer" or job["prior"]:
             raise PermissionError("wrong persona")
-        children = tasks(job)
+        if prod:
+            case = catalog()[0][job["case"]]
+            if (
+                job["experiment"] != "E5"
+                or job["topology"] != "router"
+                or "MCP" in case["routes"]
+                or case["status"] == "DENIED"
+                or job["case"] == "OG009"
+            ):
+                raise PermissionError("needs dedicated principal, connector or thread")
+            children = [(ROOT_AGENT, case["question"])]
+        else:
+            children = tasks(job)
         if not children:
             raise ValueError("no route")
         for offset, (name, question) in enumerate(children):
@@ -167,8 +237,8 @@ def collect(a, t, b, versions, op, indices, seconds=590):
         raise FileExistsError(op)
     with (
         grants(a, t, objects(t, versions)) as rights,
-        principal(a, "DEV_CI") as (owner, _),
-        principal(a, "DEV_VALIDATOR") as (v, key),
+        search_owner(a, t) as owner,
+        principal(a, "VALIDATOR" if prod else "DEV_VALIDATOR") as (v, key),
         ExitStack() as sessions,
     ):
         evidence["rights"] = rights
@@ -180,12 +250,14 @@ def collect(a, t, b, versions, op, indices, seconds=590):
                 user=v.role + "_SVC",
                 role=v.role,
                 private_key=key,
-                warehouse="OILGAS_DEV_QUERY_WH",
+                warehouse=f"OILGAS_{t.env}_QUERY_WH",
                 enable_server_session_keep_alive_auto_detection=False,
                 login_timeout=20,
                 network_timeout=120,
                 session_parameters={
-                    "QUERY_TAG": "OILGAS_DEV_MATCHED",
+                    "QUERY_TAG": "OILGAS_PROD_PRIMARY"
+                    if prod
+                    else "OILGAS_DEV_MATCHED",
                     "STATEMENT_TIMEOUT_IN_SECONDS": 90,
                     "STATEMENT_QUEUED_TIMEOUT_IN_SECONDS": 10,
                 },
@@ -200,7 +272,12 @@ def collect(a, t, b, versions, op, indices, seconds=590):
             ):
                 raise PermissionError("wrong identity")
             runs.append(r)
-        with serving(owner, t, b, op), warehouse(a, b, op, "DEV_AUTHOR", seconds):
+        with (
+            serving(owner, t, b, op),
+            warehouse(a, b, op, "RELEASE_OWNER" if prod else "DEV_AUTHOR", seconds),
+        ):
+            if prod:
+                evidence["seal"] = verify_seal(a, t, versions, seal)
             for r in runs:
                 r.deadline = a.deadline
 
@@ -283,8 +360,10 @@ def collect(a, t, b, versions, op, indices, seconds=590):
             if a.deadline - time.monotonic() > 10:
                 rows = v.rows(f"""select query_id,role_name,warehouse_name,execution_status,rows_produced,sha2(query_text,256) sql_sha
                  from table({t.db}.information_schema.query_history_by_user(result_limit=>5000))
-                 where role_name='OILGAS_DEV_VALIDATOR' and start_time>=dateadd(hour,-2,current_timestamp())""")
+                 where role_name='{v.role}' and start_time>=dateadd(hour,-2,current_timestamp())""")
                 evidence["events"]["history"] = dict(query=v.cur.sfqid, rows=rows)
+            if prod:
+                evidence["after_seal"] = verify_seal(a, t, versions, seal)
         v.deadline = None
         evidence["after"] = defaults(v, t, versions)
         with root.open("x") as file:

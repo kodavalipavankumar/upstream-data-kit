@@ -44,7 +44,9 @@ def sources():
             }:
                 continue
             rel = path.relative_to(ROOT).as_posix()
-            if rel.startswith(("ai/control_plane/", "ai/bootstrap/", "ai/PROBES")):
+            if rel.startswith(
+                ("ai/evals/", "ai/control_plane/", "ai/bootstrap/", "ai/PROBES")
+            ):
                 continue
             if (
                 path.is_symlink()

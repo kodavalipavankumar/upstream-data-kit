@@ -1,6 +1,7 @@
 """Exact-version trial runner. A transport receipt alone cannot pass a release case."""
 
 import argparse
+import os
 from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal
@@ -26,7 +27,19 @@ def catalog():
     rows = [
         json.loads(line) for line in (DIR / "cases.jsonl").read_bytes().splitlines()
     ]
+    private = os.environ.get("OILGAS_VALIDATION_CATALOG")
+    if private:
+        path = Path(private).resolve(strict=True)
+        if path.is_relative_to(DIR.parents[1]):
+            raise PermissionError("keep protected questions outside the checkout")
+        rows = [json.loads(line) for line in path.read_bytes().splitlines()]
     cases = {row["id"]: row for row in rows}
+    if private or any("question" in c and c.get("split") == "holdout" for c in rows):
+        if (
+            digest(cases)
+            != "1bc7786ad362533cc62e330205a3fddc18dcc69940e35fe8170c11968c105c2b"
+        ):
+            raise ValueError("protected catalog changed")
     suites = read("evals/suites.yaml")
     if (
         not rows
@@ -260,6 +273,8 @@ def execute(
         raise PermissionError("case scope")
     if t.env == "PROD" and (job["experiment"] != "E5" or topology != "router"):
         raise PermissionError("comparison outside DEV")
+    if not case.get("question"):
+        raise PermissionError("protected catalog unavailable")
     question = case["question"]
     if job["prior"]:
         if (

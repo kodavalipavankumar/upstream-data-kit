@@ -7,6 +7,9 @@ from ai.ci.semantic import Target
 from ai.knowledge.catalog import Resolver
 from ai.release.snapshot import digest
 from datetime import date
+from ai.evals.integration import fixture_plan
+
+PROXY = fixture_plan("FRACFOCUS_AGENT", "HFTS2_AGENT")
 
 
 class Dag(IsolatedAsyncioTestCase):
@@ -76,6 +79,7 @@ class Dag(IsolatedAsyncioTestCase):
             self.observed.get,
             bridge=lambda *args: self.match,
             timeout=0.5,
+            planner=PROXY,
         )
         self.assertEqual(result["synthesis"]["estimate"], 30)
         self.assertEqual(result["calls"], 2)
@@ -96,13 +100,23 @@ class Dag(IsolatedAsyncioTestCase):
             return self.job
 
         result = await answer(
-            "Water per stage?", self.manifest, ALLOWED, call, self.observed.get
+            "Water per stage?",
+            self.manifest,
+            ALLOWED,
+            call,
+            self.observed.get,
+            planner=PROXY,
         )
         self.assertEqual(
             (result["status"], result["calls"], result["synthesis"]), ("PARTIAL", 3, {})
         )
         result = await answer(
-            "Water per stage?", self.manifest, set(), call, self.observed.get
+            "Water per stage?",
+            self.manifest,
+            set(),
+            call,
+            self.observed.get,
+            planner=PROXY,
         )
         self.assertEqual((result["status"], result["calls"]), ("DENIED", 0))
 
@@ -132,19 +146,32 @@ class Dag(IsolatedAsyncioTestCase):
             call,
             self.observed.get,
             packet=packet,
+            planner=fixture_plan("VOLVE_AGENT", "DOCUMENTS_AGENT"),
         )
         self.assertEqual(r["status"], "OK")
         self.assertIn("reported_interruption_hours", inputs[0])
         self.assertIn(self.job.well, inputs[1])
         r = await answer(
-            "Volve oil production", self.manifest, ALLOWED, call, self.observed.get
+            "Volve oil production",
+            self.manifest,
+            ALLOWED,
+            call,
+            self.observed.get,
+            planner=fixture_plan("VOLVE_AGENT"),
         )
         self.assertEqual(r["calls"], 1)
         self.assertNotIn("context", inputs[-1])
         self.assertEqual(
-            (await answer("NPT?", self.manifest, ALLOWED, call, self.observed.get))[
-                "status"
-            ],
+            (
+                await answer(
+                    "NPT?",
+                    self.manifest,
+                    ALLOWED,
+                    call,
+                    self.observed.get,
+                    planner=fixture_plan(),
+                )
+            )["status"],
             "AMBIGUOUS",
         )
 
@@ -160,7 +187,12 @@ class Dag(IsolatedAsyncioTestCase):
                 return bad
 
             result = await answer(
-                "stage", self.manifest, ALLOWED, call, self.observed.get
+                "stage",
+                self.manifest,
+                ALLOWED,
+                call,
+                self.observed.get,
+                planner=fixture_plan("HFTS2_AGENT"),
             )
             self.assertEqual(result["status"], "ERROR")
             self.assertFalse(result["evidence"])
@@ -175,7 +207,14 @@ class Dag(IsolatedAsyncioTestCase):
             async def call(*args):
                 return fake
 
-            r = await answer(question, self.manifest, ALLOWED, call, lambda query: fake)
+            r = await answer(
+                question,
+                self.manifest,
+                ALLOWED,
+                call,
+                lambda query: fake,
+                planner=fixture_plan(name),
+            )
             self.assertEqual(r["status"], "ERROR")
             self.assertFalse(r["evidence"])
 
@@ -186,7 +225,12 @@ class Dag(IsolatedAsyncioTestCase):
             return self.last
 
         r = await answer(
-            "Water per stage", self.manifest, ALLOWED, call, lambda q: self.last
+            "Water per stage",
+            self.manifest,
+            ALLOWED,
+            call,
+            lambda q: self.last,
+            planner=PROXY,
         )
         self.assertEqual(r["status"], "PARTIAL")
         self.assertEqual(len(r["evidence"]), 1)

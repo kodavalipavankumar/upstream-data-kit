@@ -71,7 +71,7 @@ def principal(admin, role, *, server_bindings=False):
             user=user,
             role=name,
             private_key=der,
-            paramstyle='qmark' if server_bindings else 'pyformat',
+            paramstyle="qmark" if server_bindings else "pyformat",
             warehouse=wh,
             login_timeout=20,
             network_timeout=120,
@@ -118,6 +118,7 @@ def build(
     select=(),
     corpus=False,
     semantic=False,
+    semantic_change="create",
 ):
     role = "OILGAS_DEV_CI" if target.env == "DEV" else "OILGAS_PROD_DEPLOY"
     if run.role != role or not run.deadline or not operation.isidentifier():
@@ -158,6 +159,15 @@ def build(
         release_id=target.release,
         enable_corpus=corpus,
     )
+    if semantic_change != "create":
+        if (
+            target.env != "DEV"
+            or semantic_change not in {"alter", "replace"}
+            or not semantic
+            or not select
+        ):
+            raise PermissionError("select a DEV migration")
+        variables["semantic_change"] = semantic_change
     executable = Path(sys.executable).with_name("dbt.exe" if os.name == "nt" else "dbt")
     env = {
         k: v

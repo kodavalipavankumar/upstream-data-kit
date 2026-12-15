@@ -28,6 +28,20 @@ def check():
             .split("\0")
         )
         for rel in tracked:
+            if not rel:
+                continue
+            raw = (ROOT.parent / rel).read_text(encoding="utf-8-sig")
+            if re.search(
+                r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,}",
+                raw,
+            ):
+                raise ValueError("secret in tracked file " + rel)
+            if rel.endswith("/ai/evals/cases.jsonl") and any(
+                c.get("question")
+                for c in map(json.loads, raw.splitlines())
+                if c["split"] == "holdout"
+            ):
+                raise ValueError("protected question in distribution")
             if re.search(
                 r"(?i)(OilGasDemo/|oilgas_output/|\.venv/|dbt_packages/|/target/|connections\.toml|\.env$|\.(p8|pem|key|pdf|zip|parquet|duckdb)$)",
                 rel,

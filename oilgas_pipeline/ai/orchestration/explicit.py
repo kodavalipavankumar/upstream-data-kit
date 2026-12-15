@@ -66,7 +66,15 @@ def validate(e, manifest, name, observed):
     if (
         not isinstance(e, Evidence)
         or e.status not in STATUSES
-        or e.claim not in {"measurement", "observation", "reference", "hypothesis"}
+        or e.claim
+        not in {
+            "measurement",
+            "observation",
+            "reference",
+            "hypothesis",
+            "association",
+            "definition",
+        }
     ):
         raise ValueError("bad envelope")
     if (e.release, e.data, e.corpus, e.agent, e.version) != (
@@ -164,35 +172,6 @@ def reconcile(job, stage, match):
     }
 
 
-def plan(question):
-    q = question.casefold()
-    if (
-        re.search(r"\b(quote|cite)\b", q)
-        and "report" in q
-        and not re.search(r"\b(interruption|hours|npt|total)\b", q)
-    ):
-        return {"DOCUMENTS_AGENT": "Quote matching authorized reports"}
-    if re.search(r"\bstages?\b", q) and re.search(r"\b(water|gallons?)\b", q):
-        return {
-            "FRACFOCUS_AGENT": "Find disclosure water, API and job dates",
-            "HFTS2_AGENT": "Find distinct mapped stages, API and start window",
-        }
-    selected = {}
-    for pattern, agent in [
-        (r"volve|drill|interruption|npt|oil production", "VOLVE_AGENT"),
-        (r"fracfocus|disclosure|supplier", "FRACFOCUS_AGENT"),
-        (r"hfts|stage|brittleness", "HFTS2_AGENT"),
-    ]:
-        if re.search(pattern, q):
-            selected[agent] = "Answer the part within your domain"
-    if not selected:
-        if re.search("manual|glossary|definition|what is", q):
-            selected["KNOWLEDGE_AGENT"] = "Give reviewed reference evidence"
-        elif re.search("quote|report", q):
-            selected["DOCUMENTS_AGENT"] = "Quote matching authorized reports"
-    return selected
-
-
 async def answer(
     question,
     manifest,
@@ -200,78 +179,138 @@ async def answer(
     call,
     observed,
     *,
+    planner,
     packet=None,
     bridge=None,
     timeout=60,
     max_calls=5,
+    context=None,
 ):
+    """Run a validated DAG. Each call must use an independent restricted session."""
+    from ai.orchestration.planning import validate_plan
+
     if (
         not 0 < timeout <= 120
+        or type(max_calls) is not int
         or not 1 <= max_calls <= 5
+        or not isinstance(question, str)
+        or not question.strip()
         or len(question.encode()) > 4000
     ):
         raise ValueError("request limits")
-    jobs = plan(question)
-    if (
-        not jobs
-        or (
-            re.search(r"\b(performance|efficiency|productivity)\b", question, re.I)
-            and not packet
-            and not re.search(r"\b(hours|rate|volume|ROP|Sm3)\b", question, re.I)
-        )
-        or (re.search(r"\bnpt\b", question, re.I) and not packet)
+    if packet and (
+        packet["release"] != manifest["release"]
+        or digest(packet) not in manifest["approved_packets"]
     ):
-        return {"status": "AMBIGUOUS", "trace": []}
-    if packet:
-        if (
-            packet["release"] != manifest["release"]
-            or digest(packet) not in manifest["approved_packets"]
-        ):
-            raise ValueError("unapproved context")
-        question += "\nApproved measurement context " + canonical(packet).decode()
-    trace = []
-    start = monotonic()
+        raise ValueError("unapproved context")
     request = uuid4().hex
-    seen = set()
+    names = ALLOWED & set(grants) & set(manifest["versions"])
+    start = monotonic()
+    trace = []
+    plans = []
     calls = 0
+    seen = set()
+    valid = {}
+    failures = []
+    synthesis = {}
 
-    async def invoke(name, task):
+    def finish(status):
+        return dict(
+            request=request,
+            status=status,
+            calls=calls,
+            trace=trace,
+            plans=plans,
+            evidence=valid,
+            synthesis=synthesis,
+            retrieval="requested"
+            if any(t["agent"] in {"DOCUMENTS_AGENT", "KNOWLEDGE_AGENT"} for t in trace)
+            else "no reference call",
+        )
+
+    if not names:
+        return finish("DENIED")
+    if context:
+        if (
+            context["release"] != manifest["release"]
+            or context["principal"] != manifest["principal"]
+            or context["manifest"] != digest(manifest)
+            or len(canonical(context)) > 4000
+        ):
+            raise PermissionError("foreign context")
+        question = canonical(dict(turn=question, previous=context["scope"])).decode()
+
+    def remaining():
+        return timeout - (monotonic() - start)
+
+    async def invoke(task, predecessors):
         nonlocal calls
-        sub = uuid4().hex
-        if name not in ALLOWED & grants or name not in manifest["versions"]:
-            trace.append(dict(request=request, sub=sub, agent=name, status="DENIED"))
+        name = task.agent
+        if name not in grants or name not in names:
             return "DENIED", None
-        for attempt in range(2):
-            remaining = timeout - (monotonic() - start)
-            if remaining <= 0 or calls >= max_calls:
+        text = task.objective + "\nRequest " + question
+        if packet:
+            text += "\nApproved measurement context " + canonical(packet).decode()
+        if predecessors:
+            facts = [
+                dict(
+                    query=e.query,
+                    metric=e.metric,
+                    entity=e.well,
+                    period=e.period,
+                    sources=e.sources,
+                    claim=e.claim,
+                    unit=e.unit,
+                    value=e.value,
+                    coverage=e.coverage,
+                )
+                for e in predecessors
+            ]
+            text += "\nValidated inputs " + canonical(facts).decode()
+        if len(text.encode()) > 12000:
+            return "ERROR", None
+        for attempt in range(1 + (task.retry == "once_on_timeout")):
+            if remaining() <= 0 or calls >= max_calls:
                 return "TIMEOUT", None
             calls += 1
-            entry = {
-                "request": request,
-                "sub": sub,
-                "agent": name,
-                "attempt": attempt,
-                "version": manifest["versions"][name],
-                "tokens": None,
-                "credits": None,
-                "release": manifest["release"],
-                "input_hash": digest(task),
-                "packet": digest(packet) if packet else None,
-            }
+            sub = uuid4().hex
+            entry = dict(
+                request=request,
+                sub=sub,
+                task=task.id,
+                agent=name,
+                attempt=attempt,
+                version=manifest["versions"][name],
+                tokens=None,
+                credits=None,
+                release=manifest["release"],
+                input_hash=digest(text),
+                packet=digest(packet) if packet else None,
+            )
             t = monotonic()
             value = None
             try:
-                raw = await asyncio.wait_for(call(name, task, sub), remaining)
+                raw = await asyncio.wait_for(call(name, text, sub), remaining())
                 verified = validate(raw, manifest, name, observed)
                 if verified.query in seen:
-                    raise ValueError("duplicate")
+                    raise ValueError("replayed response")
                 seen.add(verified.query)
                 status = verified.status
                 if status == "OK":
+                    if verified.claim != task.evidence:
+                        raise ValueError("wrong evidence class")
+                    if name == "DOCUMENTS_AGENT" and predecessors:
+                        if not any(
+                            e.well
+                            and e.period
+                            and e.well == verified.well
+                            and e.period == verified.period
+                            and set(verified.sources) <= set(e.sources)
+                            for e in predecessors
+                        ):
+                            raise ValueError("unrelated citation")
                     value = verified
-                    entry.update(
-                        query=verified.query, source_digest=digest(verified.sources)
-                    )
+                    entry.update(query=value.query, source_digest=digest(value.sources))
             except PermissionError:
                 status = "DENIED"
             except TimeoutError:
@@ -280,61 +319,137 @@ async def answer(
                 status = "ERROR"
             entry.update(status=status, seconds=monotonic() - t)
             trace.append(entry)
-            if status != "TIMEOUT" or attempt or monotonic() - start + 0.05 >= timeout:
+            if status != "TIMEOUT":
                 return status, value
-            await asyncio.sleep(0.05)
+        return "TIMEOUT", None
 
-    mixed = {
-        "FRACFOCUS_AGENT",
-        "HFTS2_AGENT",
-    } <= jobs.keys() and re.search(r"\b(water|gallons?)\b", question, re.I)
-    if mixed and re.search(r"why|factor|mechanism|engineering context", question, re.I):
-        jobs["KNOWLEDGE_AGENT"] = (
-            "General engineering context only. Do not infer a cause"
-        )
-    results = await asyncio.gather(
-        *(invoke(k, v + ". " + question) for k, v in jobs.items())
-    )
-    valid = {k: e for k, (s, e) in zip(jobs, results) if e}
-    failures = [s for s, e in results if not e]
-    synthesis = {}
-    if mixed:
-        if {"FRACFOCUS_AGENT", "HFTS2_AGENT"} <= valid.keys() and bridge:
-            job, stages = valid["FRACFOCUS_AGENT"], valid["HFTS2_AGENT"]
-            try:
-                synthesis = reconcile(job, stages, bridge(job.well, job.filing))
-            except (ValueError, KeyError, TypeError):
-                failures.append("AMBIGUOUS")
-        elif not failures:
-            failures.append("NO_DATA")
-    elif "VOLVE_AGENT" in valid and re.search(
-        r"why|quote|evidence|explain", question, re.I
-    ):
-        m = valid["VOLVE_AGENT"]
-        s, e = await invoke(
-            "DOCUMENTS_AGENT",
-            "Only these report IDs and well "
-            + canonical([m.sources, m.well, m.period]).decode(),
-        )
+    previous = None
+    for round_number in range(2):
+        try:
+            raw = await asyncio.wait_for(
+                asyncio.to_thread(
+                    planner,
+                    request,
+                    question,
+                    names,
+                    max_calls - calls,
+                    packet,
+                    previous,
+                ),
+                remaining(),
+            )
+            plan = validate_plan(
+                raw, request, names, max_calls - calls, binding=bool(packet)
+            )
+        except TimeoutError:
+            return finish("TIMEOUT")
+        except (RuntimeError, ConnectionError, ValueError, KeyError, TypeError):
+            return finish("ERROR")
+        plans.append(digest(raw))
+        if plan.decision != "execute":
+            return finish(
+                "PARTIAL"
+                if valid
+                else ("AMBIGUOUS" if plan.decision == "clarify" else "NO_DATA")
+            )
+        pending = {t.id: t for t in plan.tasks}
+        completed = {}
+        while pending:
+            ready = [
+                t for t in pending.values() if set(t.dependencies) <= completed.keys()
+            ]
+            batch = []
+            for t in ready:
+                del pending[t.id]
+                upstream = [completed[d] for d in t.dependencies]
+                present = [e for status, e in upstream if e]
+                missing = any(
+                    s in {"NO_DATA", "AMBIGUOUS", "PARTIAL"} for s, e in upstream
+                )
+                if (
+                    any(s in {"DENIED", "SKIPPED"} for s, e in upstream)
+                    or (t.condition == "on_success" and len(present) != len(upstream))
+                    or (t.condition == "on_missing" and not missing)
+                ):
+                    completed[t.id] = ("SKIPPED", None)
+                else:
+                    batch.append((t, present))
+            results = await asyncio.gather(*(invoke(t, p) for t, p in batch))
+            for (t, _), (s, e) in zip(batch, results):
+                completed[t.id] = (s, e)
+                if e:
+                    key = (
+                        t.agent
+                        if t.agent not in valid
+                        else f"{t.agent}/{round_number}/{t.id}"
+                    )
+                    valid[key] = e
+                else:
+                    failures.append(s)
+            if failures and plan.termination == "first_failure":
+                break
         if (
-            e
-            and m.well
-            and m.period
-            and e.claim == "observation"
-            and e.well == m.well
-            and e.period == m.period
-            and set(e.sources) <= set(m.sources)
+            round_number
+            or not failures
+            or set(failures) - {"NO_DATA", "PARTIAL"}
+            or calls >= max_calls
+            or remaining() <= 0
+            or plan.termination == "first_failure"
         ):
-            valid["DOCUMENTS_AGENT"] = e
-        else:
-            failures.append(s if not e else "ERROR")
-    return {
-        "status": ("PARTIAL" if valid else failures[0]) if failures else "OK",
-        "evidence": valid,
-        "synthesis": synthesis,
-        "trace": trace,
-        "calls": calls,
-        "retrieval": "requested"
-        if any(t["agent"] in ("DOCUMENTS_AGENT", "KNOWLEDGE_AGENT") for t in trace)
-        else "no reference call",
-    }
+            break
+        previous = [
+            dict(agent=i["agent"], task=i["task"], status=i["status"]) for i in trace
+        ]
+    if plan.synthesis == "mapped_water_proxy":
+        try:
+            (job,) = [
+                e
+                for e in valid.values()
+                if e.metric == "water_gal" and e.agent.endswith(".FRACFOCUS_AGENT")
+            ]
+            (stages,) = [
+                e
+                for e in valid.values()
+                if e.metric == "mapped_stage_count" and e.agent.endswith(".HFTS2_AGENT")
+            ]
+            if not bridge:
+                raise ValueError("missing bridge")
+            synthesis.update(reconcile(job, stages, bridge(job.well, job.filing)))
+        except (ValueError, KeyError, TypeError):
+            failures.append("NO_DATA")
+    elif plan.synthesis == "compare":
+        groups = {}
+        for e in valid.values():
+            if e.claim == "measurement":
+                k = (e.metric, e.unit, e.grain, e.period, e.coverage)
+                groups.setdefault(k, []).append(e)
+        synthesis["groups"] = [
+            dict(
+                metric=k[0],
+                unit=k[1],
+                grain=k[2],
+                period=k[3],
+                coverage=k[4],
+                queries=[e.query for e in g],
+            )
+            for k, g in groups.items()
+        ]
+        if (
+            len(groups) != 1
+            or len(valid) < 2
+            or any(e.coverage != "complete" for e in valid.values())
+        ):
+            failures.append("PARTIAL")
+    # Never silently select one of two disagreeing observations.
+    facts = {}
+    for e in valid.values():
+        if e.claim == "measurement":
+            key = (e.metric, e.unit, e.grain, e.well, e.period, e.filing)
+            if key in facts and facts[key] != e.value:
+                failures.append("AMBIGUOUS")
+                synthesis.clear()
+                synthesis["conflict"] = True
+            facts[key] = e.value
+    if not valid:
+        return finish(failures[0] if failures else "NO_DATA")
+    return finish("PARTIAL" if failures else "OK")

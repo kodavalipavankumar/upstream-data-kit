@@ -107,6 +107,9 @@ def thread_tables(payload, evidence):
         qid = row["query_id"]
         data = row["result_set"]
         meta = data["resultSetMetaData"]
+        # The SQL API omits data for empty results. Require two independent zero counts below.
+        if "data" not in data and type(meta["numRows"]) is int and meta["numRows"] == 0:
+            data = dict(data, data=[])
         if (
             not qid
             or qid in out
@@ -200,7 +203,7 @@ def citation_proof(response, evidence, corpus):
     return verified
 
 
-def route_proof(t, response, events, pins, *, thread=None):
+def route_proof(t, response, events, pins, *, thread=None, conversation=None):
     """Require unique parent and child spans and exact SQL, row and execution correspondence."""
     role = response["role"]
     master = response["name"]
@@ -217,7 +220,10 @@ def route_proof(t, response, events, pins, *, thread=None):
             raise PermissionError("query context")
         return row
 
-    query(response["query"])
+    if conversation is None:
+        query(response["query"])
+    elif thread is None or response.get("query") or not conversation.get("chain"):
+        raise ValueError("unbound REST conversation")
     if (
         pins[master] != response["version"]
         or response["answer"].get("status") != "completed"
@@ -255,6 +261,21 @@ def route_proof(t, response, events, pins, *, thread=None):
         return root, rows
 
     root, _ = bound(master)
+    if conversation is not None:
+        chain = conversation["chain"]
+        if (
+            not conversation["reply"]
+            or conversation["reply"] != chain[-1][0]
+            or chain[-1][2] != "assistant"
+            or chain[-2][2] != "user"
+            or int(chain[-1][1]) != int(chain[-2][0])
+            or int(chain[-2][1] or 0) != int(conversation["parent"])
+            or conversation["origin"] != root["request_id"] + "-assistant"
+            or conversation["request_id"]
+            and conversation["request_id"] != root["request_id"]
+            or conversation["output"] != response["answer"]["content"]
+        ):
+            raise ValueError("wrong parent or assistant")
     _, rows = bound(child)
     sql = [r for r in rows if r["event"] == "SqlExecution_SystemSQL"]
     verified = []
@@ -291,7 +312,16 @@ def route_proof(t, response, events, pins, *, thread=None):
                     ["" if cell is None else cell for cell in row] for row in rows
                 ]
                 if (
-                    shown["result_set"]["data"] not in (rows, display)
+                    shown["result_set"].get(
+                        "data",
+                        []
+                        if shown["result_set"]
+                        .get("resultSetMetaData", {})
+                        .get("numRows")
+                        == 0
+                        else None,
+                    )
+                    not in (rows, display)
                     or shown["tool_use_id"] != table["tool_use_id"]
                 ):
                     raise ValueError("conflicting displayed table")

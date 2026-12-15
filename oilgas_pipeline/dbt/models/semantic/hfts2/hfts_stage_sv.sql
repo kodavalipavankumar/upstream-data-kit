@@ -25,8 +25,12 @@ METRICS (
     f.median_gap_hours AS median(f.hours_since_previous_stage)
 )
 COMMENT = 'One monitored well and stage'
-AI_SQL_GENERATION 'One monitored well and stage. No pumping or proppant history. Depth units undeclared. Preserve NULLs and identify coverage.'
+AI_SQL_GENERATION 'One monitored well and stage. For mean intervals use avg_gap_hours by monitored_well and omit the initial NULL from the average. The logical fact is hours_since_previous_stage_value. No pumping or proppant history. Depth units undeclared. Preserve NULLs and identify coverage.'
 AI_VERIFIED_QUERIES (
+    mean_interstage_gap AS (
+        QUESTION 'Mean hours between stage starts by monitored well'
+        SQL 'SELECT * FROM SEMANTIC_VIEW({{ this }} DIMENSIONS f.monitored_well METRICS f.avg_gap_hours)'
+    ),
     by_monitored_well AS (
         QUESTION 'Show mapped stage count by monitored well'
         SQL 'SELECT * FROM SEMANTIC_VIEW({{ this }} DIMENSIONS f.monitored_well METRICS f.mapped_stage_count)'

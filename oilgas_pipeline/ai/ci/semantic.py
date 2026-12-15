@@ -35,9 +35,10 @@ class Target:
         return self.schema("AI")
 
 
-def views(target):
+def views(target, *, source=None):
     result = {}
-    for path in sorted((ROOT / "dbt/models/semantic").rglob("*.sql")):
+    base = ROOT if source is None else Path(source)
+    for path in sorted((base / "dbt/models/semantic").rglob("*.sql")):
         raw = path.read_text(encoding="utf8")
         logical = re.search(r"tags=\['(SV\w+)'\]", raw)[1]
         if logical in result:

@@ -97,7 +97,7 @@ def check(r):
     for m in monitors:
         if m["name"] == "OILGAS_V3_LIMIT" and (
             not roles
-            or float(m["credit_quota"]) not in (2, 6)
+            or float(m["credit_quota"]) not in (2, 6, 12)
             or m.get("suspend_at") != "75%"
             or m.get("suspend_immediately_at") != "90%"
             or m["frequency"] != "NEVER"

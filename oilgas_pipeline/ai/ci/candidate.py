@@ -1,4 +1,4 @@
-"""Opt-in DEV comparison job. GitHub issues OIDC only on an isolated candidate branch checked against main."""
+"""Full DEV candidate job. GitHub issues OIDC only on an isolated candidate branch checked against main."""
 
 import json
 import os
@@ -104,11 +104,17 @@ def main():
     ):
         raise PermissionError("approval mismatch")
     target = Target("DEV", env["RELEASE_ID"])
-    mode = env["MODE"]
-    if mode not in ("dbt", "sql"):
+    mode = "dbt"
+    if target.release == "R0001" or env.get("MODE", "dbt") != "dbt":
         raise ValueError("mode")
     files, m = package(
-        target, env["SNAPSHOT"], env["AS_OF"], commit=env["REVIEWED_SHA"], mode=mode
+        target,
+        env["SNAPSHOT"],
+        env["AS_OF"],
+        commit=env["REVIEWED_SHA"],
+        corpus=env["CORPUS"],
+        thin=False,
+        mode=mode,
     )
     folder = ROOT / "reports" / "DEV" / target.release / mode
     artifact = write_bundle(folder, files, m)
@@ -127,18 +133,24 @@ def main():
     ) as con:
         cur = con.cursor()
         candidate = Candidate(cur, m, folder, env["SNAPSHOT"])
+        from ai.ci.full import reviewed, deploy
+
+        corpus = reviewed(cur, target, m["corpus"], m["config"]["as_of"])
         candidate.snapshot()
-        artifacts = build(m, folder) if mode == "dbt" else {}
-        versions = candidate.deploy_thin()
+        artifacts = build(m, folder)
+        receipt = deploy(candidate, ROOT / "dbt/target", folder, corpus)
         print(
             json.dumps(
-                {
-                    "state": "CANDIDATE",
-                    "artifact": artifact,
-                    "dbt": artifacts,
-                    "versions": versions,
-                    "runtime_gate": "NOT_EVALUATED",
-                }
+                dict(
+                    state="CANDIDATE",
+                    artifact=artifact,
+                    dbt=artifacts,
+                    versions=receipt["pins"],
+                    deployment=digest(receipt),
+                    closure=receipt["closure"],
+                    semantic_queries=len(receipt["examples"]),
+                    documents=len(receipt["documents"]),
+                )
             )
         )
 
