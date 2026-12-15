@@ -3,7 +3,7 @@ VOLVE_AGENT:
   views: [SV01, SV02, SV03, SV04, SV05a, SV05b]
   search: [operations, knowledge]
   skills: [production-analysis, interruption-analysis, incident-evidence, engineering-root-cause-investigation]
-  tools: [calculate_water_cut, get_report_evidence]
+  tools: [calculate_water_cut, get_report_evidence_v2]
   example: Which wellbore produced the most oil in 2015?
 FRACFOCUS_AGENT:
   purpose: US disclosure water, ingredients, operators and chemical suppliers
@@ -24,7 +24,7 @@ DOCUMENTS_AGENT:
   views: []
   search: [operations, completions]
   skills: [incident-evidence]
-  tools: [get_report_evidence, document_link]
+  tools: [get_report_evidence_v2, document_link]
   example: Which reports mention stuck pipe?
 KNOWLEDGE_AGENT:
   purpose: Engineering definitions and reference principles from reviewed manuals
@@ -38,7 +38,7 @@ CROSS_DOMAIN_AGENT:
   views: [SV12, SV03, SV06, SV09]
   search: [operations, completions, knowledge]
   skills: [cross-domain-reconciliation, interruption-analysis, evidence-synthesis, engineering-root-cause-investigation]
-  tools: [well_360, get_hfts_job_stage_metric, get_report_evidence]
+  tools: [well_360, get_hfts_job_stage_metric, get_report_evidence_v2]
   example: Can the B2H disclosure be matched to the mapped stages?
 DATA_STEWARD_AGENT:
   purpose: Quality checks and source file coverage
