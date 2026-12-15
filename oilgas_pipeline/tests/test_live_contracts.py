@@ -16,7 +16,8 @@ class LiveContracts(unittest.TestCase):
         self.assertIn("s.is_placeholder AS s.is_placeholder", views(t)["SV07"]["ddl"])
         for path, body in bundle.items():
             if path.startswith("search/"):
-                self.assertIn("revision_id, location, content_hash", body)
+                self.assertIn("'document=' || doc_id", body)
+                self.assertIn("'location=' || location", body)
             if not path.endswith("agent_spec.yaml"):
                 continue
             for tool in yaml.safe_load(body)["tool_resources"].values():
@@ -27,7 +28,7 @@ class LiveContracts(unittest.TestCase):
                     )
                 if "search_service" in tool:
                     self.assertEqual(tool["title_column"], "CITATION_TITLE")
-                    self.assertEqual(tool["id_column"], "CHUNK_ID")
+                    self.assertEqual(tool["id_column"], "DOC_ID")
 
     def test_no_prod_comparison(self):
         t = Target("DEV", "R0001")

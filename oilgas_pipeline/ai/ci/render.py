@@ -196,12 +196,12 @@ def render(
                     "cortex_search",
                     "Authorized "
                     + service
-                    + " evidence. Verify revision and exact scope.",
+                    + " evidence. Use only the labeled document ID, revision, location and hash from the title for citations. Never label a chunk or search hit as a document.",
                     {
                         "search_service": target.ai + "." + services[service][0],
                         "max_results": "5",
                         "title_column": "CITATION_TITLE",
-                        "id_column": "CHUNK_ID",
+                        "id_column": "DOC_ID",
                     },
                 )
             if experiment == "E6" and agent["search"]:
