@@ -71,7 +71,31 @@ def check():
         bundle = render(target, experiment="E" + str(i))
         if any("{{" in x or "GOLD_PROD" in x for x in bundle.values()):
             raise ValueError("unresolved artifact")
-    for file in (ROOT.parent / ".github/workflows").glob("*.yml"):
+    from ai.evals.runtime import matrix
+
+    jobs = list(matrix(1))
+    if len(jobs) != 10 * len(cases):
+        raise ValueError("incomplete evaluation matrix")
+    from ops.account import JOBS
+
+    workflows = ROOT.parent / ".github/workflows"
+    if workflows.exists():
+        for name, (_, branch, _) in JOBS.items():
+            job = (
+                workflows / ("release.yml" if name == "candidate" else name + ".yml")
+            ).read_text(encoding="utf8")
+            if not all(
+                key in job
+                for key in (
+                    "refs/heads/" + branch,
+                    "github.event.repository.private",
+                    "github.sha == inputs.sha",
+                    "persist-credentials: false",
+                    "id-token: write",
+                )
+            ):
+                raise ValueError("identity or SHA check " + name)
+    for file in workflows.glob("*.yml"):
         raw = file.read_text(encoding="utf8")
         if "pull_request_target" in raw or "jobs" not in yaml.safe_load(raw):
             raise ValueError("workflow")

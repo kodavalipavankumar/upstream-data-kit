@@ -114,6 +114,18 @@ def bootstrap(target, origin):
         )
     )
     role = "OILGAS_DEV_CI" if target.env == "DEV" else "OILGAS_PROD_DEPLOY"
+    bronze = {
+        s["schema"]: [x["name"] for x in s["tables"]]
+        for s in yaml.safe_load(
+            (ROOT / "dbt/models/sources.yml").read_text(encoding="utf8")
+        )["sources"]
+    }
+    if not all(
+        re.fullmatch(r"[A-Z][A-Z0-9_]*", name)
+        for schema, rels in bronze.items()
+        for name in [schema, *rels]
+    ):
+        raise ValueError("source identifier")
     return [
         template(
             "bootstrap/" + name + ".sql",
@@ -122,6 +134,7 @@ def bootstrap(target, origin):
             rid=target.release,
             role=role,
             schemas=schemas,
+            bronze=bronze,
             origin=origin,
         )
         for name in ("01_account", "00_git", "candidate")
@@ -166,13 +179,10 @@ def graph(target, files, selected):
             edges[node] = sorted(deps)
         elif path.startswith(("tools/", "search/")):
             node = target.ai + "." + Path(path).stem.upper()
-            edges[node] = sorted(
-                set(
-                    re.findall(
-                        r"OILGAS_GOLD_\w+\.(?:MART|KNOWLEDGE)_R\d+\.\w+", body.upper()
-                    )
-                )
-            )
+            edges[node] = sorted(set(re.findall(r"OILGAS_\w+\.\w+\.\w+", body.upper())))
+            edges[node] = [n for n in edges[node] if n != node]
+    if target.ai + ".ORIGINALS" in {d for deps in edges.values() for d in deps}:
+        edges[target.ai + ".ORIGINALS"] = []
     for names in edges.values():
         for n in names:
             if n not in edges and not n.startswith(
@@ -205,7 +215,8 @@ def package(
         raise ValueError("corpus requires full scope")
     if commit is not None:
         checkout(commit)
-    date.fromisoformat(as_of)
+    if date.fromisoformat(as_of).isoformat() != as_of:
+        raise ValueError("as_of")
     rid = target.release
     files = render(target, thin=thin)
     selected = {
@@ -245,6 +256,16 @@ def package(
                 rid=rid,
                 env=target.env.lower(),
                 version=version,
+                args=" ".join(
+                    [
+                        "build",
+                        "--target",
+                        target.env.lower(),
+                        "--vars",
+                        "'" + json.dumps(config, separators=(",", ":")) + "'",
+                    ]
+                    + (["--select", *select] if thin else [])
+                ).replace("'", "''"),
             )
     for path, body in list(files.items()):
         if path.endswith("agent_spec.yaml"):
@@ -284,9 +305,9 @@ def verify(directory, expected):
     observed = {
         p.relative_to(directory).as_posix(): sha(p)
         for p in directory.rglob("*")
-        if p.is_file()
+        if p.is_file() and not p.is_symlink()
     }
-    if observed != expected:
+    if any(p.is_symlink() for p in directory.rglob("*")) or observed != expected:
         raise ValueError("missing, extra or modified bytes")
 
 

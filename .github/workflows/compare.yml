@@ -2,6 +2,9 @@ name: Isolated SQL and dbt comparison
 on:
   workflow_dispatch:
     inputs:
+      release_id:
+        required: true
+        type: string
       sha:
         required: true
         type: string
@@ -27,4 +30,5 @@ jobs:
         working-directory: oilgas_pipeline
         env:
           SNOWFLAKE_ACCOUNT: ${{ secrets.LAB_ACCOUNT }}
+          RELEASE_ID: ${{ inputs.release_id }}
           EXPECTED_SHA: ${{ inputs.sha }}

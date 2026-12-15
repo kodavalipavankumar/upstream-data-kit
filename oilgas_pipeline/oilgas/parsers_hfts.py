@@ -159,8 +159,12 @@ def run_las(task, ctx):
         n_rej += 1
         ctx.issue("las_unterminated_quote", rel, f"data record {n_rows + n_rej}", "Data ended inside a quoted value.", continued, "error")
     flush()
-    get = lambda k: (kv.get(k) or ("", ""))[0] or None
-    num = lambda k: _maybe(get(k))
+    def get(k):
+        return (kv.get(k) or ("", ""))[0] or None
+
+    def num(k):
+        return _maybe(get(k))
+
     first_key = next(iter(curves_by_key), None)
     defs = curves_by_key.get(first_key, [])
     for key, cs in curves_by_key.items():
@@ -247,7 +251,9 @@ def run_hfts_survey(task, ctx):
                 continue
             if pos is None:
                 continue
-            cell = lambda i: r[i] if i is not None and i < len(r) else None
+            def cell(i):
+                return r[i] if i is not None and i < len(r) else None
+
             try:
                 md, inc, azi = to_float(cell(pos["md"])), to_float(cell(pos["inc"])), to_float(cell(pos["azi"]))
                 tvd = to_float(cell(pos["tvd"]))

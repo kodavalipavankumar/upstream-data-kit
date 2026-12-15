@@ -2,6 +2,7 @@
 -- Use only for registry-routed consumers. No caller receives direct table mutation.
 -- This script confers no grants. One signed-off harness hash per reviewed policy.
 ALTER TABLE OILGAS_OPS.CONTROL_PLANE.RELEASE_OPERATIONS ADD COLUMN REQUEST_DIGEST varchar;
+ALTER TABLE OILGAS_OPS.CONTROL_PLANE.VALIDATION_ATTESTATION ADD COLUMN OBSERVED_DEFINITION variant;
 CREATE TABLE OILGAS_OPS.CONTROL_PLANE.HARNESS_POLICY
   (harness_hash varchar not null, approved_at timestamp_ltz default current_timestamp());
 
@@ -14,17 +15,17 @@ with single_manifest as (
   select harness_hash from OILGAS_OPS.CONTROL_PLANE.HARNESS_POLICY
   qualify count(*) over ()=1
 ), validated as (
-  select a.release_id,a.digest,a.evidence_hash,a.recorded_at
+  select a.release_id,a.digest,a.evidence_hash,a.recorded_at,a.observed_definition
   from OILGAS_OPS.CONTROL_PLANE.VALIDATION_ATTESTATION a
   join wanted w on a.harness_hash=w.harness_hash
-  where regexp_like(a.evidence_hash,'[0-9a-f]{64}')
+  where regexp_like(a.evidence_hash,'[0-9a-f]{64}') and regexp_like(a.harness_hash,'[0-9a-f]{64}')
   qualify count(*) over (partition by a.release_id,a.digest)=1
 )
 select m.release_id,m.digest,
        'OILGAS_GOLD_PROD.AI_'||m.release_id||'.MASTER_ORCHESTRATOR!'||m.definition:master_version::varchar as endpoint,
        v.evidence_hash
 from single_manifest m
-join validated v on m.release_id=v.release_id and m.digest=v.digest
+join validated v on m.release_id=v.release_id and m.digest=v.digest and m.definition=v.observed_definition
 where regexp_like(m.release_id,'R[0-9]{4,10}')
   and regexp_like(m.digest,'[0-9a-f]{64}')
   and regexp_like(m.definition:master_version::varchar,'VERSION[$][1-9][0-9]*')
@@ -36,6 +37,8 @@ where regexp_like(m.release_id,'R[0-9]{4,10}')
   and m.definition:ready::boolean
   and m.definition:sealed::boolean
   and array_size(m.definition:dependencies)>0
+  and (select count(*) from OILGAS_OPS.CONTROL_PLANE.DATA_SNAPSHOT_INVENTORY i
+              where i.snapshot_hash=m.definition:source::varchar)=1
   and exists (select 1 from OILGAS_OPS.CONTROL_PLANE.DATA_SNAPSHOT_INVENTORY i
               where i.snapshot_hash=m.definition:source::varchar and i.frozen)
   and not exists (
@@ -46,7 +49,8 @@ where regexp_like(m.release_id,'R[0-9]{4,10}')
 
 CREATE SECURE VIEW OILGAS_OPS.CONTROL_PLANE.CONSUMER_ROUTE AS
 select a.release_id,a.digest,a.endpoint
-from OILGAS_OPS.CONTROL_PLANE.ACTIVE_RELEASE a
+from (select * from OILGAS_OPS.CONTROL_PLANE.ACTIVE_RELEASE where environment='PROD'
+      qualify count(*) over ()=1) a
 join OILGAS_OPS.CONTROL_PLANE.ELIGIBLE_RELEASE e
   on a.release_id=e.release_id and a.digest=e.digest and a.endpoint=e.endpoint
 where a.environment='PROD' and a.pending_op is null
@@ -93,6 +97,9 @@ begin
        where operation_id=:op_id and equal_null(expected_prior,:expected_id)
          and requested=:next_id and request_digest=:next_digest and phase in ('PREPARE','ROLLBACK');
     if (prior_count<>1) then raise conflict; end if;
+    select count(*) into :prior_count from OILGAS_OPS.CONTROL_PLANE.RELEASE_OPERATIONS
+      where operation_id=:op_id and phase in ('COMMIT','ABORT');
+    if (prior_count<>0) then raise conflict; end if;
   end if;
   if (action_name='ABORT') then
     update OILGAS_OPS.CONTROL_PLANE.ACTIVE_RELEASE

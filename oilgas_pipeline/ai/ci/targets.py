@@ -100,6 +100,28 @@ def run():
         else:
             if result.returncode:
                 raise ValueError(result.stdout)
+            if target == "prod":
+                from ai.release.closure import resolve
+                from ai.ci.semantic import Target
+                from ai.release.package import package
+
+                files, manifest = package(
+                    Target("PROD", value),
+                    opts["source_snapshot"],
+                    opts["as_of"],
+                    thin=False,
+                    corpus="b" * 64,
+                )
+                graph = resolve(
+                    files,
+                    manifest,
+                    json.loads((DBT / out / "manifest.json").read_bytes()),
+                )
+                print(
+                    "PROD offline dependency closure",
+                    len(graph["order"]),
+                    graph["agents"],
+                )
             print(
                 target,
                 suffix,

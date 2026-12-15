@@ -28,7 +28,10 @@ def schema(name, key):
 
 
 def remote(request, scopes):
-    if "dev:training:read" not in scopes:
+    if (
+        not isinstance(scopes, (set, frozenset, list, tuple))
+        or "dev:training:read" not in scopes
+    ):
         raise PermissionError("scope")
     result = {"jsonrpc": "2.0", "id": request.get("id")}
     method = request.get("method")
@@ -131,7 +134,9 @@ def managed(target):
 def connector(target, url):
     if (
         target.env != "DEV"
-        or not re.fullmatch(r"https://[a-z0-9.-]+/mcp", url)
+        or not re.fullmatch(
+            r"https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}/mcp", url
+        )
         or "snowflakecomputing.com" in url
     ):
         raise ValueError("separate HTTPS DEV endpoint required")
@@ -156,7 +161,12 @@ def invoke(send, approved_digest, tool, arguments):
         return r["result"]
 
     listing = rpc(1, "tools/list", {})
-    if listing.get("nextCursor") or digest(listing["tools"]) != approved_digest:
+    names = [tool["name"] for tool in listing["tools"]]
+    if (
+        len(names) != len(set(names))
+        or listing.get("nextCursor")
+        or digest(listing["tools"]) != approved_digest
+    ):
         raise ValueError("capability drift")
     if tool not in set(TOOLS) | {"ask_oilgas"} or tool not in [
         t["name"] for t in listing["tools"]
@@ -170,9 +180,25 @@ def invoke(send, approved_digest, tool, arguments):
     if (
         result.get("isError")
         or not result.get("content")
+        or not isinstance(result["content"], list)
+        or any(
+            not isinstance(x, dict)
+            or x.get("type") != "text"
+            or not isinstance(x.get("text"), str)
+            or not x["text"].strip()
+            for x in result["content"]
+        )
         or len(json.dumps(result)) > 32768
     ):
         raise ValueError("incomplete or failed MCP call")
+    if tool == "ask_oilgas":
+        payload = json.loads(result["content"][0]["text"])
+        if (
+            payload.get("status") != "completed"
+            or not payload.get("content")
+            or payload.get("error")
+        ):
+            raise ValueError("incomplete managed agent run")
     return result["content"]
 
 

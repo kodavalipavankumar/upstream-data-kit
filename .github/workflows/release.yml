@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   candidate:
-    if: github.ref == 'refs/heads/main' && github.sha == inputs.sha && vars.OILGAS_DEV_ALLOWED == 'true'
+    if: github.ref == 'refs/heads/lab-candidate' && github.sha == inputs.sha && github.event.repository.private && vars.OILGAS_DEV_ALLOWED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -48,7 +48,7 @@ jobs:
           MODE: ${{ inputs.mode }}
           SNOWFLAKE_USER: ${{ vars.SNOWFLAKE_USER }}
           SNOWFLAKE_ACCOUNT: ${{ vars.SNOWFLAKE_ACCOUNT }}
-          OILGAS_AUDIENCE: ${{ vars.OILGAS_AUDIENCE }}
+          OILGAS_AUDIENCE: oilgas-dev-${{ github.repository_id }}
           OILGAS_DEV_ALLOWED: ${{ vars.OILGAS_DEV_ALLOWED }}
           SNAPSHOT: ${{ vars.SNAPSHOT }}
           AS_OF: ${{ vars.AS_OF }}

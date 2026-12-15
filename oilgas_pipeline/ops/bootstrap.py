@@ -44,12 +44,7 @@ def foundation(r):
                 if sql.strip().upper().startswith("CREATE ROLE"):
                     return
                 if sql.strip().upper().startswith("CREATE WAREHOUSE"):
-                    sql = (
-                        sql.replace("AUTO_RESUME=TRUE", "AUTO_RESUME=FALSE").rstrip(
-                            "; \r\n"
-                        )
-                        + f" COMMENT='{MARK}'"
-                    )
+                    sql = sql.rstrip("; \r\n") + f" COMMENT='{MARK}'"
                 return r.sql(sql, label)
 
         script(Scoped(), "ai/bootstrap/01_account.sql", env=env, db=db)
@@ -93,7 +88,14 @@ def foundation(r):
 
 
 if __name__ == "__main__":
-    with session() as run:
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--restored-snapshot",
+        help="matching frozen Bronze manifest on an isolated rebuild",
+    )
+    with session(restored_snapshot=parser.parse_args().restored_snapshot) as run:
         try:
             foundation(run)
         except sf.Error as e:

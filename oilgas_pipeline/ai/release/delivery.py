@@ -21,7 +21,8 @@ def named(rows):
 
 def readback(cur, stage, expected):
     if not re.fullmatch(
-        r"@OILGAS_GOLD_(DEV|PROD)\.OPS\.WORK_R\d+/(source|rendered)", stage
+        r"@OILGAS_GOLD_(DEV|PROD)\.(OPS\.WORK_R\d+/(source|rendered)|AI_R\d+\.ORIGINALS)",
+        stage,
     ):
         raise ValueError("stage")
     rows = cur.execute(f"LIST {stage}/").fetchall()
@@ -29,7 +30,9 @@ def readback(cur, stage, expected):
         raise ValueError("stage inventory")
     with TemporaryDirectory() as temp:
         for rel, checksum in expected.items():
-            if not re.fullmatch(r"[\w./-]+", rel) or ".." in rel or rel.startswith("/"):
+            if not re.fullmatch(r"[\w./-]+", rel) or any(
+                part in ("", ".", "..") for part in rel.split("/")
+            ):
                 raise ValueError("stage path")
             dest = Path(temp) / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -46,16 +49,38 @@ class Candidate:
         self.t = Target(manifest["environment"], manifest["release"])
         self.cur = cur
         if (
-            self.t.env != "DEV"
+            (self.t.env == "PROD" and not manifest["config"]["enable_corpus"])
             or manifest["state"] != "PACKAGED"
             or not manifest["commit"]
         ):
-            raise PermissionError("only committed DEV candidates")
+            raise PermissionError("committed candidates only, full scope in PROD")
         if manifest["source"] != approved_snapshot or not approved_snapshot:
             raise ValueError("unapproved source")
-        if self.cur.execute("select current_role()").fetchone()[0] != "OILGAS_DEV_CI":
-            raise PermissionError("DEV CI role")
+        role = "OILGAS_DEV_CI" if self.t.env == "DEV" else "OILGAS_PROD_DEPLOY"
         self.cur.execute("USE SECONDARY ROLES NONE")
+        if self.cur.execute("select current_role(), current_user()").fetchone() != (
+            role,
+            role + "_SVC",
+        ):
+            raise PermissionError("dedicated build identity")
+        from ai.release.package import package
+
+        version = None
+        if "dbt.sql" in manifest["rendered"]:
+            body = (Path(directory) / "rendered" / "dbt.sql").read_text(encoding="utf8")
+            version = re.search(r"DBT_VERSION = '([0-9.]+)'", body)[1]
+        _, canonical_manifest = package(
+            self.t,
+            approved_snapshot,
+            manifest["config"]["as_of"],
+            commit=manifest["commit"],
+            corpus=manifest["corpus"],
+            mode=manifest["mode"],
+            version=version,
+            thin=not manifest["config"]["enable_corpus"],
+        )
+        if manifest != canonical_manifest:
+            raise ValueError("candidate is not a reproducible clean checkout")
         self.stage = "@" + self.t.db + ".OPS.WORK_" + self.t.release
         self.root = Path(directory) / "rendered"
         self.manifest = manifest
@@ -63,6 +88,8 @@ class Candidate:
         if self.journal.exists():
             raise ValueError("reconcile existing attempt")
         verify(self.root, manifest["rendered"])
+        self.journal.touch(exist_ok=False)
+        self.staged = False
 
     def run(self, step, sql):
         status = "FAILED"
@@ -106,21 +133,68 @@ class Candidate:
                 f"PUT '{path.resolve().as_uri()}' {dest.rstrip('/')}/ AUTO_COMPRESS=FALSE OVERWRITE=FALSE",
             )
         readback(self.cur, self.stage + "/rendered", self.manifest["rendered"])
+        self.staged = True
 
     def deploy_thin(self):
+        if not self.staged:
+            raise ValueError("unverified stage")
         if self.manifest["config"]["enable_corpus"]:
             raise ValueError("Search readiness must be independently probed")
         if self.manifest["mode"] in ("manual", "sql"):
             for sv in ("SV01", "SV06"):
                 self.run(sv, self.text("semantic/" + sv + ".sql"))
+        return self._agents(
+            [
+                "volve_agent",
+                "fracfocus_agent",
+                "oilgas_flat",
+                "toolset_agent",
+                "master_orchestrator",
+            ]
+        )
+
+    def deploy_full(self, dbt_dir, corpus, ready):
+        """Deploy only after the matching full dbt build. The caller owns the bounded Search window."""
+        from ai.release.closure import resolve
+        from ai.release.inventory import inventory
+
+        if not self.staged:
+            raise ValueError("unverified stage")
+        if digest(corpus) != self.manifest["corpus"] or not corpus:
+            raise ValueError("reviewed corpus mismatch")
+        inv = inventory(dbt_dir, self.t.env.lower(), self.t.release)
+        files = {p: self.text(p) for p in self.manifest["rendered"]}
+        dbt = json.loads((Path(dbt_dir) / "manifest.json").read_bytes())
+        graph = resolve(files, self.manifest, dbt, inv)
+        originals = {row["address"]: row["content_hash"] for row in corpus}
+        if len(originals) != len(corpus):
+            raise ValueError("original identity")
+        readback(self.cur, "@" + self.t.ai + ".ORIGINALS", originals)
+        for rel in sorted(files):
+            if rel.startswith("tools/"):
+                self.run(rel, self.text(rel))
+            elif rel.startswith("search/"):
+                for stmt in self.text(rel).split(";"):
+                    if stmt.strip():
+                        self.run(rel, stmt)
+        for rel in files:
+            if (
+                rel.startswith("search/")
+                and ready(self.t.ai + "." + Path(rel).stem, corpus) is not True
+            ):
+                raise ValueError("search unavailable")
+        versions = self._agents(
+            [
+                n.split(".")[-1].lower()
+                for n in graph["order"]
+                if n.startswith(self.t.ai + ".") and n.split(".")[-1] in graph["agents"]
+            ]
+        )
+        return graph, versions
+
+    def _agents(self, folders):
         versions = {}
-        for folder in [
-            "volve_agent",
-            "fracfocus_agent",
-            "oilgas_flat",
-            "toolset_agent",
-            "master_orchestrator",
-        ]:
+        for folder in folders:
             name = folder.upper()
             fqn = self.t.ai + "." + name
             spec = self.text(f"agents/{folder}/agent_spec.yaml")

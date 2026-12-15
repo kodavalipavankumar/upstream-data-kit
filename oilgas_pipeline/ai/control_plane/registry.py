@@ -15,7 +15,12 @@ def require(condition, message):
 def check(actual, approved, revoked):
     require(actual == approved, "definition, access or snapshot drift")
     require(actual["ready"] is True and actual["sealed"] is True, "unready or writable")
-    require(not revoked.intersection(actual["documents"]), "revocation")
+    require(
+        not revoked.intersection(
+            [*actual["documents"], actual["source"], actual["corpus"], digest(actual)]
+        ),
+        "revocation",
+    )
     require(
         actual["source"] and actual["corpus"] and actual["artifacts"],
         "missing snapshot",
@@ -145,7 +150,15 @@ class Registry:
                 "select 1 from events where op=? and id=? and action='ACTIVE'", op, new
             ):
                 require(
-                    self.active() == new == self.route.get(), "idempotency conflict"
+                    self.active() == new == self.route.get()
+                    and not self.one("select 1 from pending")
+                    and self.one(
+                        "select 1 from events where op=? and id is ? and action=?",
+                        op,
+                        old,
+                        "ROLLED_BACK" if rollback else "SUPERSEDED",
+                    ),
+                    "idempotency conflict",
                 )
                 return self.verified(new)
             require(
@@ -211,7 +224,14 @@ class Registry:
         with self.lock():
             self.db.execute("insert or ignore into revoked values(?)", (doc,))
             rid = self.route.get()
-            if rid and doc in self.inspect(rid)["documents"]:
+            if rid:
+                observed = self.inspect(rid)
+            if rid and doc in [
+                *observed["documents"],
+                observed["source"],
+                observed["corpus"],
+                digest(observed),
+            ]:
                 self.route.set(None)
                 self.db.execute("delete from active")
                 self.event("revoke", "QUARANTINED", rid)

@@ -26,6 +26,9 @@ class Router(TestCase):
                'corpus': repeat('b',64),'ready':true,'sealed':true,'dependencies':['stage','search','reference']});
             insert into data_snapshot_inventory values (repeat('a',64),true);
             insert into validation_attestation values ('R0001',repeat('d',64),repeat('c',64),repeat('e',64),current_date);
+            alter table validation_attestation add column observed_definition struct(
+              master_version varchar, environment varchar, release varchar,source varchar,corpus varchar,ready boolean,sealed boolean,dependencies varchar[]);
+            update validation_attestation set observed_definition=(select definition from sealed_release_manifest);
             insert into active_release values ('PROD','R0001',repeat('d',64),
                 'OILGAS_GOLD_PROD.AI_R0001.MASTER_ORCHESTRATOR!VERSION$2',null)
         """)
@@ -62,6 +65,10 @@ class Router(TestCase):
     def test_invalid(self):
         for stmt in [
             "update data_snapshot_inventory set frozen=false",
+            "insert into data_snapshot_inventory select * from data_snapshot_inventory",
+            "update validation_attestation set observed_definition=null",
+            "update sealed_release_manifest set definition=struct_update(definition,dependencies:=['forged'])",
+            "insert into active_release values ('PROD',null,null,null,'pending')",
             "update harness_policy set harness_hash='wrong'",
             "update active_release set pending_op='pending'",
             "update active_release set endpoint='foreign'",

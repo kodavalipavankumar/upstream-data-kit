@@ -1,4 +1,4 @@
-"""Opt-in DEV comparison job. GitHub issues OIDC only on reviewed main dispatch."""
+"""Opt-in DEV comparison job. GitHub issues OIDC only on an isolated candidate branch checked against main."""
 
 import json
 import os
@@ -19,10 +19,10 @@ from ai.release.snapshot import digest
 def oidc():
     env = os.environ
     if (
-        env.get("GITHUB_REF") != "refs/heads/main"
+        env.get("GITHUB_REF") != "refs/heads/lab-candidate"
         or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
     ):
-        raise PermissionError("manual main only")
+        raise PermissionError("candidate branch only")
     url = env["ACTIONS_ID_TOKEN_REQUEST_URL"]
     parsed = urlparse(url)
     if parsed.scheme != "https" or not (parsed.hostname or "").endswith(
@@ -66,13 +66,24 @@ def build(manifest, folder):
             ["dbt", *args, "--profiles-dir", temp],
             check=True,
             cwd=ROOT / "dbt",
-            env=dict(os.environ, DBT_ENV_SECRET_OILGAS=oidc()),
+            env={
+                **{
+                    k: v
+                    for k, v in os.environ.items()
+                    if not k.startswith(("ACTIONS_", "GITHUB_", "SNOWFLAKE_", "DBT_"))
+                },
+                "DBT_ENV_SECRET_OILGAS": oidc(),
+                "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+            },
+            timeout=900,
         )
     results = ROOT / "dbt/target/run_results.json"
     runs = json.loads(results.read_text(encoding="utf8"))["results"]
     if not runs or any(x["status"] not in ("success", "pass") for x in runs):
         raise ValueError("dbt incomplete")
     resolved = inventory(results.parent, "dev", manifest["release"])
+    if resolved["vars"] != manifest["config"]:
+        raise ValueError("build configuration")
     (folder / "dbt-inventory.json").write_text(json.dumps(resolved), encoding="utf8")
     return {
         "manifest": resolved["manifest"],
@@ -85,7 +96,12 @@ def main():
     import snowflake.connector
 
     env = os.environ
-    if env["REVIEWED_SHA"] != env["GITHUB_SHA"] or env["OILGAS_DEV_ALLOWED"] != "true":
+    if (
+        env["REVIEWED_SHA"] != env["GITHUB_SHA"]
+        or env["OILGAS_DEV_ALLOWED"] != "true"
+        or env["SNOWFLAKE_USER"] != "OILGAS_DEV_CI_SVC"
+        or env["OILGAS_AUDIENCE"] != "oilgas-dev-" + env["GITHUB_REPOSITORY_ID"]
+    ):
         raise PermissionError("approval mismatch")
     target = Target("DEV", env["RELEASE_ID"])
     mode = env["MODE"]
