@@ -1,0 +1,168 @@
+{
+  "checked_date": "2026-11-09",
+  "purpose": "Verified source metadata and manual acquisition guidance for the upstream download kit. Dataset payloads have not been profiled here.",
+  "datasets": {
+    "hfts2_field_subset": {
+      "title": "Curated HFTS-2 field data",
+      "landing_url": "https://zenodo.org/records/21340730",
+      "files": [
+        {
+          "filename": "hss_field_data.tar",
+          "url": "https://zenodo.org/records/21340730/files/hss_field_data.tar?download=1",
+          "size_bytes": 396656640,
+          "md5": "a7b12d9a6fbb0eb013becc551d3087b2",
+          "sha256": "b9d091e54818baa5d0c06c28a80483961d84c6a0365af96637f37ca76015db0e"
+        },
+        {
+          "filename": "MANIFEST.md",
+          "url": "https://zenodo.org/records/21340730/files/MANIFEST.md?download=1",
+          "md5": "434176df064ede9bd61e2e9a02e37de0"
+        },
+        {
+          "filename": "SHA256SUMS",
+          "url": "https://zenodo.org/records/21340730/files/SHA256SUMS?download=1",
+          "size_bytes": 371,
+          "md5": "4dde952412b8336fb618ed262224373d"
+        }
+      ],
+      "scope": "Real, curated HFTS-2 field subset: LAS logs, surveys, fracture maps and LF-DAS windows. The other large archives at this record are simulations and are intentionally excluded.",
+      "access_verified": "Publisher file inventory, hashes and archive content length verified; archive not downloaded or unpacked.",
+      "reuse_note": "Zenodo dataset-specific license field did not render a license. Preserve provenance; do not claim its code license licenses the underlying field data."
+    },
+    "ut_gom2_2": {
+      "title": "UT-GOM2-2 rig operations",
+      "landing_url": "https://zenodo.org/records/14680105",
+      "files": [
+        {
+          "filename": "Rig_Data_by_day_2023-08-03to2023-08-27.zip",
+          "url": "https://zenodo.org/records/14680105/files/Rig_Data_by_day_2023-08-03to2023-08-27.zip?download=1",
+          "size_bytes": 585547433,
+          "md5": "321e8a103218b923ef2221f4bc97bbfb"
+        },
+        {
+          "filename": "Daily_Operations_Reports_2023-07-31to2023-09-01.pdf",
+          "url": "https://zenodo.org/records/14680105/files/Daily_Operations_Reports_2023-07-31to2023-09-01.pdf?download=1",
+          "md5": "53b3d3dd58edd5fb6bc0f8d75c14796b"
+        },
+        {
+          "filename": "Well_Operations_Reports_2023-07-30to2023-09-01.pdf",
+          "url": "https://zenodo.org/records/14680105/files/Well_Operations_Reports_2023-07-30to2023-09-01.pdf?download=1",
+          "md5": "1a75af2b0f49e47c5c3221fb1f3b5a78"
+        },
+        {
+          "filename": "SLB_GeoServices_DMLReports_2023-08-03to2023-08-27.pdf",
+          "url": "https://zenodo.org/records/14680105/files/SLB_GeoServices_DMLReports_2023-08-03to2023-08-27.pdf?download=1",
+          "md5": "dd6d6162536b920541d99028b8ac2843"
+        },
+        {
+          "filename": "Final Definitive Gyroscope Measurements Walker Ridge 313 H002.pdf",
+          "url": "https://zenodo.org/records/14680105/files/Final%20Definitive%20Gyroscope%20Measurements%20Walker%20Ridge%20313%20H002.pdf?download=1",
+          "md5": "81795bdf7a8c19d45dbcc663ba126e97"
+        },
+        {
+          "filename": "Final Definitive Gyroscope Measurements Walker Ridge 313 H003.pdf",
+          "url": "https://zenodo.org/records/14680105/files/Final%20Definitive%20Gyroscope%20Measurements%20Walker%20Ridge%20313%20H003.pdf?download=1",
+          "md5": "f637b42d8a2b8e91cffa8b0631a432db"
+        },
+        {
+          "filename": "HELIX UT DOE WR313 H002 H003 2023 Recap_Redacted.pdf",
+          "url": "https://zenodo.org/records/14680105/files/HELIX%20UT%20DOE%20WR313%20H002%20H003%202023%20Recap_Redacted.pdf?download=1",
+          "md5": "3341805753dc9bf27bc0ee30c34ea5ef"
+        },
+        {
+          "filename": "README Rig Operations.txt",
+          "url": "https://zenodo.org/records/14680105/files/README%20Rig%20Operations.txt?download=1",
+          "md5": "0a15fae4bd6280b722ca8e2b4c0b1b30"
+        }
+      ],
+      "scope": "Actual 2023 scientific offshore methane-hydrate coring operations. Operational analog; not a private operator-owned data or a producing shale campaign. Personnel-on-board workbook intentionally excluded from this operational selection.",
+      "access_verified": "Publisher file inventory, checksums, README and rig archive exact content length verified; bulk ZIP not downloaded.",
+      "reuse_note": "Dataset-specific license not exposed in retrieved Zenodo record; do not assert blanket commercial redistribution permission."
+    },
+    "nlog": {
+      "title": "NLOG combined borehole thematic data",
+      "landing_url": "https://www.nlog.nl/en/boreholes",
+      "files": [
+        {
+          "filename": "thematische_data_boringen.zip",
+          "url": "https://www.nlog.nl/sites/default/files/2026-09/thematische_data_boringen.zip"
+        }
+      ],
+      "scope": "Combined spreadsheet datasets including deviation surveys and stratigraphy. Inventory contains petroleum and geothermal wells; filter when modeling.",
+      "access_verified": "Current official link resolves to application/zip. Contents not inspected.",
+      "update_note": "The date-specific URL can change. Refresh from the official borehole page's Thematic borehole data link when needed.",
+      "reuse_note": "NLOG permits download, processing and editing with attribution: https://www.nlog.nl/en/disclaimer"
+    },
+    "forge_56_32": {
+      "title": "Utah FORGE 56-32 drilling analog",
+      "landing_url": "https://gdr.openei.org/submissions/1295",
+      "files": [
+        {
+          "filename": "56-32 10sec data 27029986.csv",
+          "url": "https://gdr.openei.org/files/1295/56-32%2010sec%20data%2027029986.csv"
+        },
+        {
+          "filename": "56-32 drill bit BHA data.zip",
+          "url": "https://gdr.openei.org/files/1295/56-32%20drill%20bit%20BHA%20data.zip"
+        },
+        {
+          "filename": "56-32 Daily Drilling Reports.zip",
+          "url": "https://gdr.openei.org/files/1295/56-32%20Daily%20Drilling%20Reports.zip"
+        },
+        {
+          "filename": "Well 56-32 trajectory survey data.zip",
+          "url": "https://gdr.openei.org/files/1295/Well%2056-32%20trajectory%20survey%20data.zip"
+        }
+      ],
+      "scope": "Real GEOTHERMAL drilling, not petroleum. Supplementary equipment/process analog.",
+      "access_verified": "Official catalog links inspected during source research; server sometimes returns429; payloads not profiled.",
+      "reuse_note": "Catalog CC BY4.0. Some separate PDFs have additional notices; inspect embedded notices before redistribution."
+    }
+  },
+  "manual_routes": {
+    "volve": {
+      "landing_url": "https://www.equinor.com/energy/volve-data-sharing",
+      "provider_url": "https://marketplace.databricks.com/provider/006d1a44-e5d8-4d20-8bd7-e9a311106007/Equinor-ASA",
+      "official_guide_url": "https://equinoropendata.blob.core.windows.net/userguides/Equinor%20open%20data%20-%20User%20Guide.pdf",
+      "target_folders": ["Well_technical_data", "WITSML Realtime drilling data", "Well_logs_pr_WELL"],
+      "steps": [
+        "Open official Equinor page and its Marketplace link. Log in to a Databricks workspace or sign up through the provider flow.",
+        "Search provider Equinor and identify the actual Volve listing. Request/Get Access and accept the source terms; catalog availability may take up to an hour.",
+        "Inspect the listing's files, volumes, tables and instructions. The original-folder inventory does not prove the current listing exposes the same file layout.",
+        "If the listing exposes a permitted Unity Catalog volume, use its real catalog/schema/volume path with the current Databricks CLI: databricks fs ls dbfs:/Volumes/<catalog>/<schema>/<volume> . Copy only selected folders using databricks fs cp <source> <local-target> --recursive.",
+        "If the listing supplies signed download links, use those links locally; keep signatures out of shared configuration and logs.",
+        "If only shared tables are offered, export those separately and obtain the original drilling files through the listing instructions/provider. Do not imply table exports include all original WITSML/PDF files."
+      ],
+      "important": "Databricks external-platform/OpenSharing route supports tabular datasets only, not volumes. Do not promise a DeltaSharing pandas script downloads original Volve PDFs/WITSML.",
+      "sources": [
+        "https://docs.databricks.com/aws/en/marketplace/get-started-consumer-open",
+        "https://docs.databricks.com/aws/en/dev-tools/cli/reference/fs-commands"
+      ]
+    },
+    "hfts2_original_edx": {
+      "project_url": "https://www.netl.doe.gov/node/6840",
+      "group_url": "https://edx.netl.doe.gov/group/gti-hfts-2",
+      "well_dataset_url": "https://edx.netl.doe.gov/dataset/individual-test-well-data",
+      "registration_url": "https://edx.netl.doe.gov/user/register",
+      "access_verified": "NETL says project data publicly distributed; original catalog/download routes returned403 here. Public release does not establish anonymous API access.",
+      "steps": [
+        "Open official EDX group and individual well-data page in your browser.",
+        "Register/login if requested, accurately describing organization and commercial demo use. Follow any point-of-contact requirement rather than supplying invented contacts.",
+        "Select actual well-data, gauge-data or report resources and preserve their filenames and readmes.",
+        "Either download in the browser and import locally, or obtain the resource ID from the actual resource/download link.",
+        "For authenticated script downloads, NETL's own reference implementation uses https://edx.netl.doe.gov/resource/{RESOURCE_ID}/download with Authorization: <raw-api-key> (no Bearer prefix). Supply the actual key locally from an environment variable or hidden prompt; never send it in chat or store it in the shared kit."
+      ],
+      "verified_api_pattern": {
+        "download_url_template": "https://edx.netl.doe.gov/resource/{resource_id}/download",
+        "header": "Authorization",
+        "value": "raw API key, without Bearer prefix",
+        "resource_ids": "Not verified for HFTS2; obtain from current authorized dataset page.",
+        "reference_implementation": "https://github.com/NETL-RIC/useeio-infra-app/blob/main/download_edx.R"
+      },
+      "sources": [
+        "https://github.com/NETL-RIC/useeio-infra-app",
+        "https://github.com/NETL-RIC/useeio-infra-app/blob/main/download_edx.R"
+      ]
+    }
+  }
+}

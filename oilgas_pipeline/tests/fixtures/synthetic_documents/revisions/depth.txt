@@ -1,0 +1,1 @@
+True vertical depth (TVD) is vertical distance from a stated datum. Always include that datum when reporting an absolute depth. A measured depth follows the well path and can differ from the vertical measurement.

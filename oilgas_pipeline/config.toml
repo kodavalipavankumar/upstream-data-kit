@@ -1,0 +1,30 @@
+# Paths are relative to this file. No credentials belong here.
+[paths]
+source_root = "../OilGasDemo"
+output_root = "../oilgas_output"
+
+[run]
+# Laptop-friendly defaults. Lower workers if the machine feels busy.
+workers = 3
+hash_workers = 2
+# New tasks wait while pipeline processes use more than this much RAM.
+memory_budget_mb = 3000
+# New tasks also wait while the system has less than this free.
+min_free_system_mb = 450
+# Maximum XML bytes in one WITSML log task; this is the resume granularity.
+witsml_batch_mb = 400
+# Write the full-fidelity long curve tables (about 2.3 billion rows, 5.8 GB of Parquet).
+witsml_long = true
+
+[snowflake]
+# Bronze database loaded by load_snowflake.py.
+database = "OILGAS_BRONZE"
+# Optional local interlock. Set before registering a frozen source. Enforce grants separately.
+frozen = true
+# Created empty by setup for dbt to fill. Must match dbt/dbt_project.yml (silver) and dbt/profiles.yml (gold).
+dbt_databases = ["OILGAS_SILVER_DEV", "OILGAS_SILVER_PROD", "OILGAS_GOLD_DEV", "OILGAS_GOLD_PROD"]
+stage = "PIPELINE_STAGE"
+# Name of a connection in connections.toml; setup_snowflake_connection.py creates "oilgas_demo".
+connection_name = "oilgas_demo"
+# Reuse an existing warehouse. Empty uses the warehouse from your connection.
+warehouse = ""

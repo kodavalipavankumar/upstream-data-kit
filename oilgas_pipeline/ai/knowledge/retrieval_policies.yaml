@@ -1,0 +1,17 @@
+revision: 1
+top_k: 5
+chunk_words: 420
+overlap: 60
+max_context_bytes: 1000
+max_terms: 3
+max_evidence_bytes: 6000
+authority:
+  measure: gold
+  definition: glossary
+  observation: operational
+  hypothesis: reference
+rules:
+  - {id: production_ratio, term: water_cut, source: "V3 §5.1", test: test_ratio}
+  - {id: coded_intervals, term: reported_interruption, source: "V3 §5.1", test: weather}
+  - {id: valid_filings, term: frac_job, source: "V3 §5", test: texas}
+  - {id: proxy_scope, term: proxy, source: "V3 §6", test: test_treatment}

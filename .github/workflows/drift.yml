@@ -1,0 +1,27 @@
+name: Compare protected inventory exports
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.ref == 'refs/heads/main' && vars.OILGAS_DRIFT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+        working-directory: oilgas_pipeline
+      - name: Compare sanitized summaries
+        working-directory: oilgas_pipeline
+        env:
+          EXPECTED: ${{ vars.OILGAS_SEALED_SUMMARY }}
+          OBSERVED: ${{ vars.OILGAS_OBSERVED_SUMMARY }}
+        run: |
+          printf '%s' "$EXPECTED" > "$RUNNER_TEMP/sealed.json"
+          printf '%s' "$OBSERVED" > "$RUNNER_TEMP/observed.json"
+          python -m ai.release.drift "$RUNNER_TEMP/sealed.json" "$RUNNER_TEMP/observed.json"

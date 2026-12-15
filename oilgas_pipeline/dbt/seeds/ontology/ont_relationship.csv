@@ -1,0 +1,10 @@
+from_term,relationship,to_term,evidence
+"well","has","period","V3 section 9"
+"period","measures","water_cut","V3 section 9"
+"report","documents","reported_interruption","V3 section 9"
+"report","links","evidence","V3 section 9"
+"frac_job","reports","job_water","V3 section 9"
+"frac_job","lists","supplier","V3 section 9"
+"well","has","stage","V3 section 9"
+"proxy","requires","stage","V3 section 9"
+"proxy","requires","frac_job","V3 section 9"

@@ -1,0 +1,1 @@
+Reported interruptions are coded activity intervals. A telemetry gap alone cannot establish an interruption. Event attribution requires a matching original report and an identifiable passage. A general explanation cannot establish the cause of a specific incident.

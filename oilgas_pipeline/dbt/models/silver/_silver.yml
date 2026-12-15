@@ -1,0 +1,65 @@
+version: 2
+
+# Silver: views over bronze, one schema per source. Cleaning and standardizing only: types and names stay as in bronze,
+# derived columns are added (WELL_KEY, flags, splits), duplicate rows are removed where stated. Gold reads only silver.
+
+models:
+  - name: fracfocus__disclosure
+    description: One row per FracFocus disclosure, with WELL_KEY, job year, duration and the date_quality flag.
+    columns:
+      - name: disclosure_id
+        data_tests: [unique, not_null]
+  - name: fracfocus__registry_ingredient
+    description: One row per FracFocus registry record (disclosure x purpose x ingredient).
+  - name: fracfocus__water_source
+    description: One row per water source reported on a disclosure.
+  - name: volve__production_daily
+    description: One row per Volve wellbore and day, with WELL_KEY.
+  - name: volve__production_monthly
+    description: One row per Volve wellbore and month (Sm3), with month_start_date and water_cut_fraction.
+  - name: volve__ddr_report
+    description: One row per Volve daily drilling report, with WELL_KEY and pdf_doc_id (the report's PDF).
+  - name: volve__ddr_activity
+    description: One row per activity interval, with duration_hours and the operator code split into activity_class and activity_type.
+  - name: volve__ddr_equip_failure
+    description: One row per equipment failure in a daily report; constant repair and lost-time columns dropped.
+  - name: volve__drilling_time
+    description: One row per WITSML time-log row, normalized channels only, with the on_bottom flag and core_values count.
+  - name: volve__wellbore
+    description: One row per Volve wellbore across reports, production, WITSML, trajectories and documents.
+    columns:
+      - name: wellbore_norm
+        data_tests: [unique, not_null]
+  - name: volve__log_curve
+    description: One row per measured curve per WITSML log file (index curve excluded), with the log's wellbore and index kind.
+  - name: rig_operations__rig_telemetry
+    description: >-
+      One row per second per UT-GOM2-2 hole. Day-boundary rows present in two daily workbooks are kept once, from the
+      workbook of their own day.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments: {combination_of_columns: [hole, ts_local]}
+          config: {where: "ts_local is not null"}
+  - name: hfts2__well
+    description: One row per HFTS-2 well id, with api_10 from the LAS headers and WELL_KEY (API:<api_10>, else HFTS2:<well id>).
+    columns:
+      - name: well_id
+        data_tests: [unique, not_null]
+  - name: hfts2__las_curve
+    description: One row per LAS curve per file, with the file's well, header and index kind.
+  - name: hfts2__fracture_map
+    description: One row per fracture-map stage, with perforated interval length and hours since the previous stage.
+  - name: hfts2__rock_property
+    description: One row per depth sample of derived rock properties, with WELL_KEY.
+  - name: nlog__poroperm
+    description: One row per NLOG core plug, with WELL_KEY.
+  - name: nlog__gas_sample
+    description: One row per NLOG gas sample, species pivoted into columns.
+  - name: documents__document
+    description: One row per document file, with stage_path, the Volve wellbore of daily-report documents, and WELL_KEY.
+  - name: documents__document_chunk
+    description: Retrieval chunks after filtering HTML twins, label-only fragments and repeated text.
+  - name: documents__source_attribution
+    description: One row per source dataset, for attribution.
+  - name: control__source_file
+    description: One row per source file, with its classification and status.

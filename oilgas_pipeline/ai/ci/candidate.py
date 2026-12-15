@@ -1,0 +1,131 @@
+"""Opt-in DEV comparison job. GitHub issues OIDC only on reviewed main dispatch."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from urllib.parse import urlparse
+import requests
+import yaml
+
+from ai.ci.semantic import Target, ROOT
+from ai.release.package import package, write_bundle, sha
+from ai.release.delivery import Candidate
+from ai.release.inventory import inventory
+from ai.release.snapshot import digest
+
+
+def oidc():
+    env = os.environ
+    if (
+        env.get("GITHUB_REF") != "refs/heads/main"
+        or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+    ):
+        raise PermissionError("manual main only")
+    url = env["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not (parsed.hostname or "").endswith(
+        ".actions.githubusercontent.com"
+    ):
+        raise PermissionError("issuer endpoint")
+    response = requests.get(
+        url,
+        params={"audience": env["OILGAS_AUDIENCE"]},
+        headers={"Authorization": "Bearer " + env["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
+        timeout=10,
+        allow_redirects=False,
+    )
+    if response.status_code != 200:
+        raise PermissionError("OIDC unavailable")
+    return response.json()["value"]
+
+
+def build(manifest, folder):
+    role = "OILGAS_DEV_CI"
+    dev = {
+        "type": "snowflake",
+        "account": os.environ["SNOWFLAKE_ACCOUNT"],
+        "user": os.environ["SNOWFLAKE_USER"],
+        "authenticator": "workload_identity",
+        "workload_identity_provider": "OIDC",
+        "token": "{{ env_var('DBT_ENV_SECRET_OILGAS') }}",
+        "role": role,
+        "warehouse": "OILGAS_DEV_QUERY_WH",
+        "database": "OILGAS_GOLD_DEV",
+        "schema": "MART",
+        "threads": 2,
+    }
+    profile = {"oilgas": {"target": "dev", "outputs": {"dev": dev}}}
+    args = json.loads((folder / "rendered/dbt-args.json").read_text())
+    if sha(folder / "rendered/dbt-args.json") != manifest["rendered"]["dbt-args.json"]:
+        raise ValueError("changed dbt command")
+    with TemporaryDirectory() as temp:
+        (Path(temp) / "profiles.yml").write_text(yaml.safe_dump(profile))
+        subprocess.run(
+            ["dbt", *args, "--profiles-dir", temp],
+            check=True,
+            cwd=ROOT / "dbt",
+            env=dict(os.environ, DBT_ENV_SECRET_OILGAS=oidc()),
+        )
+    results = ROOT / "dbt/target/run_results.json"
+    runs = json.loads(results.read_text(encoding="utf8"))["results"]
+    if not runs or any(x["status"] not in ("success", "pass") for x in runs):
+        raise ValueError("dbt incomplete")
+    resolved = inventory(results.parent, "dev", manifest["release"])
+    (folder / "dbt-inventory.json").write_text(json.dumps(resolved), encoding="utf8")
+    return {
+        "manifest": resolved["manifest"],
+        "results": resolved["results"],
+        "graph": digest(resolved["nodes"]),
+    }
+
+
+def main():
+    import snowflake.connector
+
+    env = os.environ
+    if env["REVIEWED_SHA"] != env["GITHUB_SHA"] or env["OILGAS_DEV_ALLOWED"] != "true":
+        raise PermissionError("approval mismatch")
+    target = Target("DEV", env["RELEASE_ID"])
+    mode = env["MODE"]
+    if mode not in ("dbt", "sql"):
+        raise ValueError("mode")
+    files, m = package(
+        target, env["SNAPSHOT"], env["AS_OF"], commit=env["REVIEWED_SHA"], mode=mode
+    )
+    folder = ROOT / "reports" / "DEV" / target.release / mode
+    artifact = write_bundle(folder, files, m)
+    with snowflake.connector.connect(
+        account=env["SNOWFLAKE_ACCOUNT"],
+        user=env["SNOWFLAKE_USER"],
+        role="OILGAS_DEV_CI",
+        warehouse="OILGAS_DEV_QUERY_WH",
+        authenticator="WORKLOAD_IDENTITY",
+        workload_identity_provider="OIDC",
+        token=oidc(),
+        session_parameters={
+            "QUERY_TAG": "OILGAS_DEV_" + target.release,
+            "STATEMENT_TIMEOUT_IN_SECONDS": 120,
+        },
+    ) as con:
+        cur = con.cursor()
+        candidate = Candidate(cur, m, folder, env["SNAPSHOT"])
+        candidate.snapshot()
+        artifacts = build(m, folder) if mode == "dbt" else {}
+        versions = candidate.deploy_thin()
+        print(
+            json.dumps(
+                {
+                    "state": "CANDIDATE",
+                    "artifact": artifact,
+                    "dbt": artifacts,
+                    "versions": versions,
+                    "runtime_gate": "NOT_EVALUATED",
+                }
+            )
+        )
+
+
+if __name__ == "__main__":
+    main()

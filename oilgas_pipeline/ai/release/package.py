@@ -1,0 +1,329 @@
+"""Deterministic candidate packaging. Staging artifacts confer no serving authority."""
+
+from datetime import date
+from hashlib import sha256
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import yaml
+import jsonschema
+
+from ai.ci.render import AI, render
+from ai.ci.semantic import Target, ROOT, JINJA, views
+from ai.mcp.contracts import managed
+from ai.release.snapshot import digest, sha, canonical
+
+
+def sha_bytes(data):
+    return sha256(data).hexdigest()
+
+
+def sources():
+    files = {}
+    for folder in [
+        "dbt/models",
+        "dbt/seeds",
+        "dbt/macros",
+        "dbt/tests",
+        "ai",
+        "oilgas",
+    ]:
+        for path in sorted((ROOT / folder).rglob("*")):
+            if not path.is_file() or path.suffix not in {
+                ".py",
+                ".md",
+                ".sql",
+                ".yaml",
+                ".yml",
+                ".json",
+                ".jsonl",
+                ".csv",
+                ".j2",
+            }:
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            if rel.startswith(("ai/control_plane/", "ai/bootstrap/", "ai/PROBES")):
+                continue
+            if (
+                path.is_symlink()
+                or not path.resolve().is_relative_to(ROOT)
+                or not re.fullmatch(r"[A-Za-z0-9_./-]+", rel)
+            ):
+                raise ValueError("unsafe path")
+            files[rel] = sha(path)
+    for name in (
+        "dbt/package-lock.yml",
+        "dbt/packages.yml",
+        "dbt/profiles.yml",
+        "dbt/dbt_project.yml",
+        "requirements.txt",
+        "load_snowflake.py",
+        "schema_design/results/keys.json",
+    ):
+        files[name] = sha(ROOT / name)
+    return files
+
+
+def checkout(commit):
+    if not re.fullmatch("[0-9a-f]{40}", commit):
+        raise ValueError("exact Git SHA required")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT.parent).decode().strip()
+
+    if git("rev-parse", "HEAD") != commit or git(
+        "status", "--porcelain", "--untracked-files=normal"
+    ):
+        raise ValueError("clean exact checkout required")
+    git("merge-base", "--is-ancestor", commit, "refs/remotes/origin/main")
+    tracked = set(git("ls-files").splitlines())
+    for rel, expected in sources().items():
+        path = "oilgas_pipeline/" + rel
+        if (
+            path not in tracked
+            or sha_bytes(
+                subprocess.check_output(
+                    ["git", "show", commit + ":" + path], cwd=ROOT.parent
+                )
+            )
+            != expected
+        ):
+            raise ValueError("unmatched source " + path)
+
+
+def template(name, **attrs):
+    return JINJA.from_string((AI / name).read_text(encoding="utf8")).render(**attrs)
+
+
+def bootstrap(target, origin):
+    if not re.fullmatch(r"https://github\.com/[\w-]+/[\w.-]+\.git", origin):
+        raise ValueError("scoped origin required")
+    schemas = [target.schema(s) for s in ("AI", "MART", "KNOWLEDGE")]
+    schemas.extend(
+        f"OILGAS_SILVER_{target.env}.{s}_{target.release}"
+        for s in (
+            "VOLVE",
+            "FRACFOCUS",
+            "HFTS2",
+            "NLOG",
+            "RIG_OPERATIONS",
+            "DOCUMENTS",
+            "CONTROL",
+        )
+    )
+    role = "OILGAS_DEV_CI" if target.env == "DEV" else "OILGAS_PROD_DEPLOY"
+    return [
+        template(
+            "bootstrap/" + name + ".sql",
+            env=target.env,
+            db=target.db,
+            rid=target.release,
+            role=role,
+            schemas=schemas,
+            origin=origin,
+        )
+        for name in ("01_account", "00_git", "candidate")
+    ]
+
+
+def pin(target, name, before, after):
+    added = set(after) - set(before)
+    if not re.fullmatch("[A-Z_0-9]+", name) or len(added) != 1:
+        raise ValueError("unable to resolve version")
+    v = added.pop()
+    if v == "VERSION$1" or not re.fullmatch(r"VERSION\$[1-9]\d*", v):
+        raise ValueError("LIVE resolution edge")
+    fqn = target.ai + "." + name
+    return (
+        f"ALTER AGENT {fqn} SET DEFAULT_VERSION = '{v}';",
+        template("release/eval.sql", fqn=fqn, version=v),
+    )
+
+
+def graph(target, files, selected):
+    edges = {}
+    for view in selected.values():
+        edges[view["name"]] = view["depends"]
+    for path, body in files.items():
+        if path.endswith("agent_spec.yaml"):
+            spec = yaml.safe_load(body)
+            node = target.ai + "." + path.split("/")[1].upper()
+            deps = set()
+            for r in spec["tool_resources"].values():
+                deps.update(x["name"] for x in r.get("subagents", []))
+                deps.update(
+                    r[k]
+                    for k in (
+                        "agent_name",
+                        "semantic_view",
+                        "search_service",
+                        "identifier",
+                    )
+                    if k in r
+                )
+            edges[node] = sorted(deps)
+        elif path.startswith(("tools/", "search/")):
+            node = target.ai + "." + Path(path).stem.upper()
+            edges[node] = sorted(
+                set(
+                    re.findall(
+                        r"OILGAS_GOLD_\w+\.(?:MART|KNOWLEDGE)_R\d+\.\w+", body.upper()
+                    )
+                )
+            )
+    for names in edges.values():
+        for n in names:
+            if n not in edges and not n.startswith(
+                (target.schema("MART") + ".", target.schema("KNOWLEDGE") + ".")
+            ):
+                raise ValueError("missing release dependency " + n)
+    return edges
+
+
+def package(
+    target,
+    snapshot,
+    as_of,
+    *,
+    commit=None,
+    corpus=None,
+    mode="dbt",
+    version=None,
+    thin=True,
+):
+    if mode not in ("manual", "sql", "dbt") or (
+        mode != "dbt" and (target.env != "DEV" or not thin)
+    ):
+        raise ValueError("SQL-only comparison must be a thin DEV lab")
+    if not re.fullmatch("[a-f0-9]{64}", snapshot) or (
+        not thin and not re.fullmatch("[a-f0-9]{64}", corpus or "")
+    ):
+        raise ValueError("snapshot digest")
+    if thin and corpus is not None:
+        raise ValueError("corpus requires full scope")
+    if commit is not None:
+        checkout(commit)
+    date.fromisoformat(as_of)
+    rid = target.release
+    files = render(target, thin=thin)
+    selected = {
+        k: v for k, v in views(target).items() if not thin or k in ("SV01", "SV06")
+    }
+    inputs = sources()
+    edges = graph(target, files, selected)
+    config = {
+        "release_id": rid,
+        "source_snapshot": snapshot,
+        "as_of": as_of,
+        "enable_corpus": not thin,
+    }
+    if commit:
+        files["snapshot.sql"] = template(
+            "release/snapshot.sql",
+            db=target.db,
+            rid=rid,
+            sha=commit,
+            files=", ".join("'" + f + "'" for f in sorted(inputs)),
+        )
+    if mode != "dbt":
+        for key, v in selected.items():
+            files["semantic/" + key + ".sql"] = v["ddl"] + ";"
+    else:
+        select = ["+volve_production_monthly_sv", "+frac_job_sv"] if thin else []
+        files["dbt-args.json"] = json.dumps(
+            ["build", "--target", target.env.lower(), "--vars", json.dumps(config)]
+            + (["--select", *select] if thin else [])
+        )
+        if version:
+            if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+                raise ValueError("runtime version")
+            files["dbt.sql"] = template(
+                "release/dbt.sql",
+                db=target.db,
+                rid=rid,
+                env=target.env.lower(),
+                version=version,
+            )
+    for path, body in list(files.items()):
+        if path.endswith("agent_spec.yaml"):
+            folder = path.split("/")[1]
+            if "$$" in body:
+                raise ValueError("delimiter")
+            files["deploy/" + folder + ".sql"] = template(
+                "release/deploy.sql",
+                db=target.db,
+                rid=rid,
+                folder=folder,
+                fqn=target.ai + "." + folder.upper(),
+                specification=body,
+            )
+    if target.env == "DEV":
+        files["lab/managed.sql"] = managed(target)
+    manifest = {
+        "release": rid,
+        "environment": target.env,
+        "commit": commit,
+        "mode": mode,
+        "source": snapshot,
+        "corpus": corpus,
+        "config": config,
+        "inputs": inputs,
+        "graph": edges,
+        "state": "PREVIEW" if not commit else "PACKAGED",
+        "rendered": {f: sha_bytes(data.encode()) for f, data in files.items()},
+    }
+    jsonschema.validate(
+        manifest, json.loads((AI / "schemas/release.schema.json").read_bytes())
+    )
+    return files, manifest
+
+
+def verify(directory, expected):
+    observed = {
+        p.relative_to(directory).as_posix(): sha(p)
+        for p in directory.rglob("*")
+        if p.is_file()
+    }
+    if observed != expected:
+        raise ValueError("missing, extra or modified bytes")
+
+
+def write_bundle(directory, files, manifest):
+    directory.mkdir(parents=True, exist_ok=False)
+    for rel, body in files.items():
+        path = directory / "rendered" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body.encode())
+    verify(directory / "rendered", manifest["rendered"])
+    (directory / "candidate.json").write_bytes(canonical(manifest))
+    return digest(manifest)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("release")
+    ap.add_argument("snapshot")
+    ap.add_argument("as_of")
+    ap.add_argument("--env", choices=["DEV", "PROD"], default="DEV")
+    ap.add_argument("--mode", choices=["manual", "sql", "dbt"], default="dbt")
+    ap.add_argument("--commit")
+    ap.add_argument("--corpus")
+    ap.add_argument("--native-version")
+    args = ap.parse_args()
+    t = Target(args.env, args.release)
+    f, m = package(
+        t,
+        args.snapshot,
+        args.as_of,
+        commit=args.commit,
+        corpus=args.corpus,
+        mode=args.mode,
+        version=args.native_version,
+        thin=not args.corpus,
+    )
+    print(
+        m["state"],
+        write_bundle(ROOT / "reports" / args.env / args.release / args.mode, f, m),
+    )

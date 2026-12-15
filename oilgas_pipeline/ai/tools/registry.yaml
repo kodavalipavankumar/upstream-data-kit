@@ -1,0 +1,54 @@
+calculate_water_cut:
+  description: Return produced water fraction from two nonnegative volumes in the same unit
+  args: {oil: number, water: number}
+  expression: "case when oil>=0 and water>=0 then water/nullif(oil+water,0) end"
+unit_convert:
+  description: Convert feet and metres, psi and kPa, or US gallons and cubic metres
+  args: {amount: number, from_unit: string, to_unit: string}
+  expression: |
+    case from_unit || '/' || to_unit
+    when 'ft/m' then amount*0.3048 when 'm/ft' then amount/0.3048
+    when 'psi/kPa' then amount*6.894757293168 when 'kPa/psi' then amount/6.894757293168
+    when 'US gal/m3' then amount*0.003785411784 when 'm3/US gal' then amount/0.003785411784 end
+resolve_well_id:
+  description: Exact scoped well identity candidates. Require one match
+  args: {well: string, domain: string}
+  query: |
+    select well_key,hfts_well_id,well_name,api_10 from {{ mart }}.dim_well
+    where (source_dataset=:domain or (:domain='fracfocus' and fracfocus_disclosures>0))
+    and upper(:well) in (upper(well_key),upper(hfts_well_id),upper(well_name),upper(volve_wellbore_norm),api_10)
+    order by well_key limit 6
+well_360:
+  description: Per-domain record counts and coverage days for a resolved well
+  args: {resolved_key: string}
+  query: |
+    select * from {{ mart }}.agg_well_domain_coverage where well_key=:resolved_key order by domain_name limit 5
+get_hfts_job_stage_metric:
+  description: Calendar match, limitations and estimated gallons per mapped stage for one exact filing
+  args: {resolved_key: string, filing: string}
+  query: |
+    select * from {{ mart }}.agg_frac_job_stage where well_key=:resolved_key and disclosure_id=:filing limit 2
+get_data_coverage:
+  description: Source quality flags for one dataset, without adding overlapping counts
+  args: {source_name: string}
+  query: |
+    select * from {{ mart }}.rpt_data_quality_checks where dataset=:source_name order by check_name limit 20
+resolve_approved_term:
+  description: Exact approved domain term and metric binding. Clarify zero or multiple results
+  args: {term: string, domain_name: string}
+  query: |
+    select term_id,definition,revision,logical_resource_id,field,grain,units from {{ knowledge }}.glossary
+    where domain=:domain_name and (lower(trim(:term)) in (lower(term_id),lower(label))
+    or array_contains(lower(trim(:term))::variant,split(lower(synonyms),'|'))) order by term_id limit 4
+get_report_evidence:
+  description: Approved Volve report evidence with exact page and revision. Verify original before quoting
+  args: {report: string}
+  query: |
+    select doc_id,revision_id,content_hash,well_key,report_date,title,page_number,chunk_id,left(chunk_text,800) as excerpt
+    from {{ knowledge }}.operations_doc_source where ddr_report_id=:report order by page_number,chunk_index limit 5
+document_link:
+  description: Stage URL for an approved operational report ID under caller privileges
+  args: {document: string}
+  query: |
+    select distinct doc_id,revision_id,build_stage_file_url(@{{ ai }}.ORIGINALS,stage_path) as original
+    from {{ knowledge }}.operations_doc_source where doc_id=:document limit 2

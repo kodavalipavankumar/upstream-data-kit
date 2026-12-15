@@ -1,0 +1,175 @@
+{
+  "version": 1,
+  "checked_date": "2026-11-09",
+  "description": "Pinned public-source download catalog; no synthetic oilfield datasets. Sizes with expected_size are exact; size_label values are rounded publisher metadata only.",
+  "datasets": [
+    {
+      "id": "fracfocus",
+      "title": "FracFocus Oil and Gas disclosures",
+      "landing_url": "https://www.fracfocus.org/data-download",
+      "scope": "Actual US hydraulic-fracturing disclosures; not stage-level pumping telemetry. Existing user ZIP can be registered without copying.",
+      "access_note": "Official CSV ZIP. Live download in this session was not completed; public source can return temporary 502.",
+      "reuse_note": "Download terms permit aggregation/combination but prohibit alteration of FracFocus source data. Keep originals and derived mappings separate. https://www.fracfocus.org/terms",
+      "guide": "README.md#fracfocus",
+      "files": [
+        {
+          "name": "FracFocusCSV.zip",
+          "url": "https://www.fracfocusdata.org/digitaldownload/FracFocusCSV.zip",
+          "size_label": "current size not verified; allow space for uncompressed CSVs"
+        }
+      ]
+    },
+    {
+      "id": "nlog",
+      "title": "NLOG combined borehole thematic data",
+      "landing_url": "https://www.nlog.nl/en/boreholes",
+      "scope": "Combined spreadsheet datasets including deviation surveys and stratigraphy. Inventory contains petroleum and geothermal wells; filter when modeling.",
+      "access_note": "Current official link resolves to application/zip. Contents not inspected.",
+      "reuse_note": "NLOG permits download, processing and editing with attribution: https://www.nlog.nl/en/disclaimer",
+      "files": [
+        {
+          "name": "thematische_data_boringen.zip",
+          "url": "https://www.nlog.nl/sites/default/files/2026-09/thematische_data_boringen.zip"
+        }
+      ],
+      "update_note": "The date-specific URL can change. Refresh from the official borehole page's Thematic borehole data link when needed."
+    },
+    {
+      "id": "ut-gom2",
+      "title": "UT-GOM2-2 rig operations",
+      "landing_url": "https://zenodo.org/records/14680105",
+      "scope": "Actual 2023 scientific offshore methane-hydrate coring operations. Operational analog; not a private operator-owned data or a producing shale campaign. Personnel-on-board workbook intentionally excluded from this operational selection.",
+      "access_note": "Publisher file inventory, checksums, README and rig archive exact content length verified; bulk ZIP not downloaded.",
+      "reuse_note": "Dataset-specific license not exposed in retrieved Zenodo record; do not assert blanket commercial redistribution permission.",
+      "files": [
+        {
+          "name": "Rig_Data_by_day_2023-08-03to2023-08-27.zip",
+          "url": "https://zenodo.org/records/14680105/files/Rig_Data_by_day_2023-08-03to2023-08-27.zip?download=1",
+          "expected_size": 585547433,
+          "expected_md5": "321e8a103218b923ef2221f4bc97bbfb"
+        },
+        {
+          "name": "Daily_Operations_Reports_2023-07-31to2023-09-01.pdf",
+          "url": "https://zenodo.org/records/14680105/files/Daily_Operations_Reports_2023-07-31to2023-09-01.pdf?download=1",
+          "expected_md5": "53b3d3dd58edd5fb6bc0f8d75c14796b",
+          "size_label": "3.6 MB"
+        },
+        {
+          "name": "Well_Operations_Reports_2023-07-30to2023-09-01.pdf",
+          "url": "https://zenodo.org/records/14680105/files/Well_Operations_Reports_2023-07-30to2023-09-01.pdf?download=1",
+          "expected_md5": "1a75af2b0f49e47c5c3221fb1f3b5a78",
+          "size_label": "51.7 MB"
+        },
+        {
+          "name": "SLB_GeoServices_DMLReports_2023-08-03to2023-08-27.pdf",
+          "url": "https://zenodo.org/records/14680105/files/SLB_GeoServices_DMLReports_2023-08-03to2023-08-27.pdf?download=1",
+          "expected_md5": "dd6d6162536b920541d99028b8ac2843",
+          "size_label": "3.2 MB"
+        },
+        {
+          "name": "Final Definitive Gyroscope Measurements Walker Ridge 313 H002.pdf",
+          "url": "https://zenodo.org/records/14680105/files/Final%20Definitive%20Gyroscope%20Measurements%20Walker%20Ridge%20313%20H002.pdf?download=1",
+          "expected_md5": "81795bdf7a8c19d45dbcc663ba126e97",
+          "size_label": "69.5 kB"
+        },
+        {
+          "name": "Final Definitive Gyroscope Measurements Walker Ridge 313 H003.pdf",
+          "url": "https://zenodo.org/records/14680105/files/Final%20Definitive%20Gyroscope%20Measurements%20Walker%20Ridge%20313%20H003.pdf?download=1",
+          "expected_md5": "f637b42d8a2b8e91cffa8b0631a432db",
+          "size_label": "68.4 kB"
+        },
+        {
+          "name": "HELIX UT DOE WR313 H002 H003 2023 Recap_Redacted.pdf",
+          "url": "https://zenodo.org/records/14680105/files/HELIX%20UT%20DOE%20WR313%20H002%20H003%202023%20Recap_Redacted.pdf?download=1",
+          "expected_md5": "3341805753dc9bf27bc0ee30c34ea5ef",
+          "size_label": "4.1 MB"
+        },
+        {
+          "name": "README Rig Operations.txt",
+          "url": "https://zenodo.org/records/14680105/files/README%20Rig%20Operations.txt?download=1",
+          "expected_md5": "0a15fae4bd6280b722ca8e2b4c0b1b30",
+          "size_label": "16.5 kB"
+        }
+      ]
+    },
+    {
+      "id": "hfts2-field",
+      "title": "Curated HFTS-2 field data",
+      "landing_url": "https://zenodo.org/records/21340730",
+      "scope": "Real, curated HFTS-2 field subset: LAS logs, surveys, fracture maps and LF-DAS windows. The other large archives at this record are simulations and are intentionally excluded.",
+      "access_note": "Publisher file inventory, hashes and archive content length verified; archive not downloaded or unpacked.",
+      "reuse_note": "Zenodo dataset-specific license field did not render a license. Preserve provenance; do not claim its code license licenses the underlying field data.",
+      "files": [
+        {
+          "name": "hss_field_data.tar",
+          "url": "https://zenodo.org/records/21340730/files/hss_field_data.tar?download=1",
+          "expected_size": 396656640,
+          "expected_md5": "a7b12d9a6fbb0eb013becc551d3087b2",
+          "expected_sha256": "b9d091e54818baa5d0c06c28a80483961d84c6a0365af96637f37ca76015db0e"
+        },
+        {
+          "name": "MANIFEST.md",
+          "url": "https://zenodo.org/records/21340730/files/MANIFEST.md?download=1",
+          "expected_md5": "434176df064ede9bd61e2e9a02e37de0",
+          "size_label": "1.8 kB"
+        },
+        {
+          "name": "SHA256SUMS",
+          "url": "https://zenodo.org/records/21340730/files/SHA256SUMS?download=1",
+          "expected_size": 371,
+          "expected_md5": "4dde952412b8336fb618ed262224373d"
+        }
+      ]
+    },
+    {
+      "id": "forge56",
+      "title": "Utah FORGE 56-32 drilling analog",
+      "landing_url": "https://gdr.openei.org/submissions/1295",
+      "scope": "Real GEOTHERMAL drilling, not petroleum. Supplementary equipment/process analog.",
+      "access_note": "Official catalog links inspected during source research; server sometimes returns429; payloads not profiled.",
+      "reuse_note": "Catalog CC BY4.0. Some separate PDFs have additional notices; inspect embedded notices before redistribution.",
+      "files": [
+        {
+          "name": "56-32 10sec data 27029986.csv",
+          "url": "https://gdr.openei.org/files/1295/56-32%2010sec%20data%2027029986.csv",
+          "size_label": "23.28 MB"
+        },
+        {
+          "name": "56-32 drill bit BHA data.zip",
+          "url": "https://gdr.openei.org/files/1295/56-32%20drill%20bit%20BHA%20data.zip",
+          "size_label": "12.36 MB"
+        },
+        {
+          "name": "56-32 Daily Drilling Reports.zip",
+          "url": "https://gdr.openei.org/files/1295/56-32%20Daily%20Drilling%20Reports.zip",
+          "size_label": "3.09 MB"
+        },
+        {
+          "name": "Well 56-32 trajectory survey data.zip",
+          "url": "https://gdr.openei.org/files/1295/Well%2056-32%20trajectory%20survey%20data.zip",
+          "size_label": "103.8 kB"
+        }
+      ]
+    },
+    {
+      "id": "volve",
+      "title": "Equinor Volve original drilling files",
+      "landing_url": "https://www.equinor.com/energy/volve-data-sharing",
+      "scope": "Actual petroleum field data. Target drilling WITSML, daily reports and engineering/log records.",
+      "access_note": "Current official acquisition requires Marketplace access. Original downloadable file/volume layout has not been verified inside an authenticated account.",
+      "reuse_note": "Published Volve terms permit commercial use with attribution, prohibit sale of source data, and require other stated conditions. See SOURCE_GUIDE.md.",
+      "guide": "SOURCE_GUIDE.md#volve",
+      "files": []
+    },
+    {
+      "id": "hfts2-edx",
+      "title": "HFTS-2 original NETL EDX resources",
+      "landing_url": "https://edx.netl.doe.gov/dataset/individual-test-well-data",
+      "scope": "Original public oil/gas field research packages. Actual resource IDs must be selected from the authorized EDX page.",
+      "access_note": "Use browser access or edx-resource with your actual resource UUID and locally entered API key. No HFTS resource UUID is hardcoded or invented.",
+      "reuse_note": "Follow the selected resource terms and notices; public release does not imply unrestricted reuse of all material.",
+      "guide": "SOURCE_GUIDE.md#hfts2-edx",
+      "files": []
+    }
+  ]
+}

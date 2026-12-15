@@ -1,0 +1,1 @@
+True vertical depth (TVD) measures vertical distance relative to a reference datum. Measured depth follows the borehole path. A deviation can make those distances differ. Compare values only when their reference datums and units are compatible.

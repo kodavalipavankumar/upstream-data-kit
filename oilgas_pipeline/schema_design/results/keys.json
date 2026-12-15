@@ -1,0 +1,2378 @@
+{
+ "tables": {
+  "CONTROL.SOURCE_FILE": {
+   "rows": 26171,
+   "pk": [
+    "rel_path"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "rel_path"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "CONTROL.TASK_RUN": {
+   "rows": 276,
+   "pk": [
+    "task_id"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "task_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "CONTROL.OUTPUT_FILE": {
+   "rows": 1107,
+   "pk": [
+    "file_rel_path"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "file_rel_path"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "CONTROL.DATA_QUALITY_ISSUE": {
+   "rows": 4592,
+   "pk": null,
+   "pk_status": "none",
+   "tried": []
+  },
+  "FRACFOCUS.DISCLOSURE": {
+   "rows": 252183,
+   "pk": [
+    "disclosure_id"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "disclosure_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "FRACFOCUS.REGISTRY_INGREDIENT": {
+   "rows": 7277049,
+   "pk": [
+    "source_rel_path",
+    "source_record_no"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "ingredients_id"
+     ],
+     "duplicate_keys": 1,
+     "null_rows": 828196
+    },
+    {
+     "cols": [
+      "disclosure_id",
+      "purpose_id",
+      "ingredients_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 828196
+    },
+    {
+     "cols": [
+      "source_rel_path",
+      "source_record_no"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "FRACFOCUS.WATER_SOURCE": {
+   "rows": 25950,
+   "pk": [
+    "water_source_id"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "water_source_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.PRODUCTION_DAILY": {
+   "rows": 15634,
+   "pk": [
+    "wellbore_norm",
+    "prod_date"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "wellbore_norm",
+      "prod_date"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.PRODUCTION_MONTHLY": {
+   "rows": 526,
+   "pk": [
+    "wellbore_norm",
+    "prod_year",
+    "prod_month"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "wellbore_norm",
+      "prod_year",
+      "prod_month"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_ACTIVITY": {
+   "rows": 23447,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_FLUID": {
+   "rows": 2271,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_SURVEY_STATION": {
+   "rows": 1726,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_PORE_PRESSURE": {
+   "rows": 913,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_EQUIP_FAILURE": {
+   "rows": 533,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_BIT_RECORD": {
+   "rows": 118,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_CASING": {
+   "rows": 183,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_GAS_READING": {
+   "rows": 450,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_LITH_SHOW": {
+   "rows": 433,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_STRAT": {
+   "rows": 293,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_PERF": {
+   "rows": 62,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_CORE": {
+   "rows": 14,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_WELL_TEST": {
+   "rows": 2,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_LOG_INFO": {
+   "rows": 79,
+   "pk": [
+    "report_id",
+    "seq"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id",
+      "seq"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.DDR_REPORT": {
+   "rows": 1759,
+   "pk": [
+    "report_id"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "report_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_MESSAGE": {
+   "rows": 11134,
+   "pk": [
+    "uid_wellbore",
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 40,
+     "null_rows": 0
+    },
+    {
+     "cols": [
+      "uid_wellbore",
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_BHA_RUN": {
+   "rows": 161,
+   "pk": [
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_TRAJECTORY": {
+   "rows": 63,
+   "pk": [
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_TUBULAR": {
+   "rows": 192,
+   "pk": [
+    "uid_wellbore",
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 1,
+     "null_rows": 0
+    },
+    {
+     "cols": [
+      "uid_wellbore",
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_WB_GEOMETRY": {
+   "rows": 27,
+   "pk": [
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_RIG": {
+   "rows": 19,
+   "pk": [
+    "uid_wellbore",
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 2,
+     "null_rows": 0
+    },
+    {
+     "cols": [
+      "uid_wellbore",
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_MUD_LOG": {
+   "rows": 8,
+   "pk": [
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_TRAJECTORY_STATION": {
+   "rows": 5561,
+   "pk": [
+    "parent_uid",
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "parent_uid",
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_TUBULAR_COMPONENT": {
+   "rows": 1392,
+   "pk": [
+    "parent_uid",
+    "uid",
+    "source_rel_path"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "parent_uid",
+      "uid"
+     ],
+     "duplicate_keys": 3,
+     "null_rows": 0
+    },
+    {
+     "cols": [
+      "parent_uid",
+      "uid",
+      "source_rel_path"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_WB_GEOMETRY_SECTION": {
+   "rows": 109,
+   "pk": [
+    "parent_uid",
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "parent_uid",
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_RIG_PUMP": {
+   "rows": 40,
+   "pk": [
+    "parent_uid",
+    "uid",
+    "source_rel_path"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "parent_uid",
+      "uid"
+     ],
+     "duplicate_keys": 4,
+     "null_rows": 0
+    },
+    {
+     "cols": [
+      "parent_uid",
+      "uid",
+      "source_rel_path"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_MUD_LOG_INTERVAL": {
+   "rows": 2882,
+   "pk": [
+    "parent_uid",
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "parent_uid",
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_WELL": {
+   "rows": 26,
+   "pk": [
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_WELLBORE": {
+   "rows": 33,
+   "pk": [
+    "uid"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uid"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_LOG_PART": {
+   "rows": 7150,
+   "pk": [
+    "part_id"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "part_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_LOG_CURVE": {
+   "rows": 361526,
+   "pk": [
+    "part_id",
+    "position"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "part_id",
+      "position"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_LOG_CHANNEL_MAP": {
+   "rows": 46536,
+   "pk": [
+    "part_id",
+    "canonical_channel"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "part_id",
+      "canonical_channel"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_CURVE_VALUE_TIME": {
+   "rows": 2252488103,
+   "pk": [
+    "part_id",
+    "index_time_utc",
+    "mnemonic"
+   ],
+   "pk_status": "unverified",
+   "tried": []
+  },
+  "VOLVE.WITSML_CURVE_VALUE_DEPTH": {
+   "rows": 45437908,
+   "pk": [
+    "part_id",
+    "index_depth",
+    "mnemonic"
+   ],
+   "pk_status": "unverified",
+   "tried": []
+  },
+  "VOLVE.WITSML_DRILLING_TIME": {
+   "rows": 38715124,
+   "pk": [
+    "part_id",
+    "index_time_utc"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "part_id",
+      "index_time_utc"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "VOLVE.WITSML_DRILLING_DEPTH": {
+   "rows": 1244135,
+   "pk": [
+    "part_id",
+    "index_depth"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "part_id",
+      "index_depth"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "RIG_OPERATIONS.RIG_TELEMETRY": {
+   "rows": 2160024,
+   "pk": [
+    "source_rel_path",
+    "source_row"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "hole",
+      "ts_local"
+     ],
+     "duplicate_keys": 23,
+     "null_rows": 0
+    },
+    {
+     "cols": [
+      "source_rel_path",
+      "source_row"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "RIG_OPERATIONS.WORKBOOK_COMPARISON": {
+   "rows": 27,
+   "pk": [
+    "companion_rel_path"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "companion_rel_path"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "NLOG.DIRECTIONAL_SURVEY": {
+   "rows": 1320052,
+   "pk": [
+    "source_rel_path",
+    "source_record_no"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "uwi",
+      "stelsel",
+      "ah_depth"
+     ],
+     "duplicate_keys": 25,
+     "null_rows": 62
+    },
+    {
+     "cols": [
+      "source_rel_path",
+      "source_record_no"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "NLOG.STRATIGRAPHY": {
+   "rows": 111651,
+   "pk": [
+    "source_rel_path",
+    "source_record_no"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "source_rel_path",
+      "source_record_no"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "NLOG.POROPERM": {
+   "rows": 219667,
+   "pk": [
+    "source_rel_path",
+    "source_record_no"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "source_rel_path",
+      "source_record_no"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "NLOG.LAB_MEASUREMENT": {
+   "rows": 50120,
+   "pk": [
+    "measurement_kind",
+    "sample_nr",
+    "measurement_nr",
+    "measured_value_nr"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "measurement_kind",
+      "sample_nr",
+      "measurement_nr",
+      "measured_value_nr"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "NLOG.GAS_COMPOSITION_SAMPLE": {
+   "rows": 1427,
+   "pk": [
+    "sample_nr"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "sample_nr"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "NLOG.GAS_COMPOSITION_VALUE": {
+   "rows": 22194,
+   "pk": [
+    "sample_nr",
+    "component"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "sample_nr",
+      "component"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.LAS_FILE": {
+   "rows": 36,
+   "pk": [
+    "las_file_id"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "las_file_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.LAS_CURVE": {
+   "rows": 1347,
+   "pk": [
+    "las_file_id",
+    "position"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "las_file_id",
+      "position"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.LAS_PARAMETER": {
+   "rows": 3522,
+   "pk": null,
+   "pk_status": "none",
+   "tried": [
+    {
+     "cols": [
+      "las_file_id",
+      "section",
+      "mnemonic"
+     ],
+     "duplicate_keys": 38,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.LAS_VALUE": {
+   "rows": 15436252,
+   "pk": [
+    "las_file_id",
+    "data_section",
+    "record_no",
+    "mnemonic"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "las_file_id",
+      "data_section",
+      "record_no",
+      "mnemonic"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.SURVEY_STATION": {
+   "rows": 1008,
+   "pk": [
+    "source_rel_path",
+    "sheet_name",
+    "source_row"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "source_rel_path",
+      "sheet_name",
+      "source_row"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.FRACTURE_MAP": {
+   "rows": 63,
+   "pk": [
+    "monitored_well",
+    "stage"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "monitored_well",
+      "stage"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.ROCK_PROPERTY": {
+   "rows": 59674,
+   "pk": [
+    "well_id",
+    "depth_md_ft"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "well_id",
+      "depth_md_ft"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.FIBER_FILE": {
+   "rows": 276,
+   "pk": [
+    "file_id"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "file_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.FIBER_CHANNEL_DEPTH": {
+   "rows": 6100,
+   "pk": [
+    "fiber_well",
+    "channel"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "fiber_well",
+      "channel"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "HFTS2.FIBER_PHASE_SAMPLE": {
+   "rows": 50508000,
+   "pk": [
+    "file_id",
+    "sample_time_utc",
+    "locus"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "file_id",
+      "sample_time_utc",
+      "locus"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "DOCUMENTS.SOURCE_ATTRIBUTION": {
+   "rows": 5,
+   "pk": [
+    "source_dataset"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "source_dataset"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "DOCUMENTS.DOCUMENT": {
+   "rows": 3683,
+   "pk": [
+    "doc_id"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "doc_id"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  },
+  "DOCUMENTS.DOCUMENT_TEXT": {
+   "rows": 11043,
+   "pk": [
+    "doc_id",
+    "location",
+    "chunk_index"
+   ],
+   "pk_status": "verified",
+   "tried": [
+    {
+     "cols": [
+      "doc_id",
+      "location",
+      "chunk_index"
+     ],
+     "duplicate_keys": 0,
+     "null_rows": 0
+    }
+   ]
+  }
+ },
+ "fks": [
+  {
+   "child": "FRACFOCUS.REGISTRY_INGREDIENT",
+   "col": "disclosure_id",
+   "parent": "FRACFOCUS.DISCLOSURE",
+   "parent_col": "disclosure_id",
+   "distinct_child_keys": 252183,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "FRACFOCUS.WATER_SOURCE",
+   "col": "disclosure_id",
+   "parent": "FRACFOCUS.DISCLOSURE",
+   "parent_col": "disclosure_id",
+   "distinct_child_keys": 22167,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_ACTIVITY",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 1750,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_FLUID",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 1227,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_SURVEY_STATION",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 274,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_PORE_PRESSURE",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 681,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_EQUIP_FAILURE",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 325,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_BIT_RECORD",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 106,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_CASING",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 67,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_GAS_READING",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 149,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_LITH_SHOW",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 233,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_STRAT",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 102,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_PERF",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 32,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_CORE",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 13,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_WELL_TEST",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 2,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_LOG_INFO",
+   "col": "report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 76,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_WELLBORE",
+   "col": "uid_well",
+   "parent": "VOLVE.WITSML_WELL",
+   "parent_col": "uid",
+   "distinct_child_keys": 23,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_LOG_PART",
+   "col": "uid_wellbore",
+   "parent": "VOLVE.WITSML_WELLBORE",
+   "parent_col": "uid",
+   "distinct_child_keys": 33,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_MESSAGE",
+   "col": "uid_wellbore",
+   "parent": "VOLVE.WITSML_WELLBORE",
+   "parent_col": "uid",
+   "distinct_child_keys": 17,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_BHA_RUN",
+   "col": "uid_wellbore",
+   "parent": "VOLVE.WITSML_WELLBORE",
+   "parent_col": "uid",
+   "distinct_child_keys": 14,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_TRAJECTORY",
+   "col": "uid_wellbore",
+   "parent": "VOLVE.WITSML_WELLBORE",
+   "parent_col": "uid",
+   "distinct_child_keys": 29,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_TUBULAR",
+   "col": "uid_wellbore",
+   "parent": "VOLVE.WITSML_WELLBORE",
+   "parent_col": "uid",
+   "distinct_child_keys": 16,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_WB_GEOMETRY",
+   "col": "uid_wellbore",
+   "parent": "VOLVE.WITSML_WELLBORE",
+   "parent_col": "uid",
+   "distinct_child_keys": 16,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_RIG",
+   "col": "uid_wellbore",
+   "parent": "VOLVE.WITSML_WELLBORE",
+   "parent_col": "uid",
+   "distinct_child_keys": 16,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_MUD_LOG",
+   "col": "uid_wellbore",
+   "parent": "VOLVE.WITSML_WELLBORE",
+   "parent_col": "uid",
+   "distinct_child_keys": 8,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_TRAJECTORY_STATION",
+   "col": "uid_wellbore, parent_uid",
+   "parent": "VOLVE.WITSML_TRAJECTORY",
+   "parent_col": "uid_wellbore, uid",
+   "distinct_child_keys": 63,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_TUBULAR_COMPONENT",
+   "col": "uid_wellbore, parent_uid",
+   "parent": "VOLVE.WITSML_TUBULAR",
+   "parent_col": "uid_wellbore, uid",
+   "distinct_child_keys": 190,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_WB_GEOMETRY_SECTION",
+   "col": "uid_wellbore, parent_uid",
+   "parent": "VOLVE.WITSML_WB_GEOMETRY",
+   "parent_col": "uid_wellbore, uid",
+   "distinct_child_keys": 26,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_RIG_PUMP",
+   "col": "uid_wellbore, parent_uid",
+   "parent": "VOLVE.WITSML_RIG",
+   "parent_col": "uid_wellbore, uid",
+   "distinct_child_keys": 10,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_MUD_LOG_INTERVAL",
+   "col": "uid_wellbore, parent_uid",
+   "parent": "VOLVE.WITSML_MUD_LOG",
+   "parent_col": "uid_wellbore, uid",
+   "distinct_child_keys": 8,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_LOG_CURVE",
+   "col": "part_id",
+   "parent": "VOLVE.WITSML_LOG_PART",
+   "parent_col": "part_id",
+   "distinct_child_keys": 7150,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_LOG_CHANNEL_MAP",
+   "col": "part_id",
+   "parent": "VOLVE.WITSML_LOG_PART",
+   "parent_col": "part_id",
+   "distinct_child_keys": 6187,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_DRILLING_TIME",
+   "col": "part_id",
+   "parent": "VOLVE.WITSML_LOG_PART",
+   "parent_col": "part_id",
+   "distinct_child_keys": 3981,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_DRILLING_DEPTH",
+   "col": "part_id",
+   "parent": "VOLVE.WITSML_LOG_PART",
+   "parent_col": "part_id",
+   "distinct_child_keys": 240,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_CURVE_VALUE_TIME",
+   "col": "part_id",
+   "parent": "VOLVE.WITSML_LOG_PART",
+   "parent_col": "part_id",
+   "distinct_child_keys": 6075,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_CURVE_VALUE_DEPTH",
+   "col": "part_id",
+   "parent": "VOLVE.WITSML_LOG_PART",
+   "parent_col": "part_id",
+   "distinct_child_keys": 1012,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "DOCUMENTS.DOCUMENT_TEXT",
+   "col": "doc_id",
+   "parent": "DOCUMENTS.DOCUMENT",
+   "parent_col": "doc_id",
+   "distinct_child_keys": 3683,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "DOCUMENTS.DOCUMENT",
+   "col": "ddr_report_id",
+   "parent": "VOLVE.DDR_REPORT",
+   "parent_col": "report_id",
+   "distinct_child_keys": 1760,
+   "orphan_keys": 0,
+   "null_key": true,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "DOCUMENTS.DOCUMENT",
+   "col": "source_dataset",
+   "parent": "DOCUMENTS.SOURCE_ATTRIBUTION",
+   "parent_col": "source_dataset",
+   "distinct_child_keys": 5,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "DOCUMENTS.DOCUMENT_TEXT",
+   "col": "source_dataset",
+   "parent": "DOCUMENTS.SOURCE_ATTRIBUTION",
+   "parent_col": "source_dataset",
+   "distinct_child_keys": 5,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.LAS_CURVE",
+   "col": "las_file_id",
+   "parent": "HFTS2.LAS_FILE",
+   "parent_col": "las_file_id",
+   "distinct_child_keys": 36,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.LAS_PARAMETER",
+   "col": "las_file_id",
+   "parent": "HFTS2.LAS_FILE",
+   "parent_col": "las_file_id",
+   "distinct_child_keys": 36,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.LAS_VALUE",
+   "col": "las_file_id",
+   "parent": "HFTS2.LAS_FILE",
+   "parent_col": "las_file_id",
+   "distinct_child_keys": 36,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.FIBER_PHASE_SAMPLE",
+   "col": "file_id",
+   "parent": "HFTS2.FIBER_FILE",
+   "parent_col": "file_id",
+   "distinct_child_keys": 276,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "RIG_OPERATIONS.WORKBOOK_COMPARISON",
+   "col": "original_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 24,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "CONTROL.SOURCE_FILE",
+   "col": "task_id",
+   "parent": "CONTROL.TASK_RUN",
+   "parent_col": "task_id",
+   "distinct_child_keys": 269,
+   "orphan_keys": 0,
+   "null_key": true,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "CONTROL.OUTPUT_FILE",
+   "col": "task_id",
+   "parent": "CONTROL.TASK_RUN",
+   "parent_col": "task_id",
+   "distinct_child_keys": 276,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "CONTROL.DATA_QUALITY_ISSUE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 2239,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "FRACFOCUS.DISCLOSURE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "FRACFOCUS.REGISTRY_INGREDIENT",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 15,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "FRACFOCUS.WATER_SOURCE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.PRODUCTION_DAILY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.PRODUCTION_MONTHLY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_ACTIVITY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1750,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_FLUID",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1227,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_SURVEY_STATION",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 274,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_PORE_PRESSURE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 681,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_EQUIP_FAILURE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 325,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_BIT_RECORD",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 106,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_CASING",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 67,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_GAS_READING",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 149,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_LITH_SHOW",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 233,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_STRAT",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 102,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_PERF",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 32,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_CORE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 13,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_WELL_TEST",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 2,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.DDR_LOG_INFO",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 76,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_MESSAGE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 11134,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_BHA_RUN",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 161,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_TRAJECTORY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 63,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_TUBULAR",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 192,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_WB_GEOMETRY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 27,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_RIG",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 19,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_MUD_LOG",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 8,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_TRAJECTORY_STATION",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 63,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_TUBULAR_COMPONENT",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 190,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_WB_GEOMETRY_SECTION",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 26,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_RIG_PUMP",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 10,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_MUD_LOG_INTERVAL",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 8,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_WELL",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 26,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_WELLBORE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 33,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "VOLVE.WITSML_LOG_PART",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 7150,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "RIG_OPERATIONS.RIG_TELEMETRY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 25,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "NLOG.DIRECTIONAL_SURVEY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "NLOG.STRATIGRAPHY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "NLOG.POROPERM",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "NLOG.LAB_MEASUREMENT",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 2,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "NLOG.GAS_COMPOSITION_SAMPLE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "NLOG.GAS_COMPOSITION_VALUE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.LAS_FILE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 36,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.SURVEY_STATION",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 7,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.FRACTURE_MAP",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 2,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.ROCK_PROPERTY",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 5,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.FIBER_FILE",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 276,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  },
+  {
+   "child": "HFTS2.FIBER_CHANNEL_DEPTH",
+   "col": "source_rel_path",
+   "parent": "CONTROL.SOURCE_FILE",
+   "parent_col": "rel_path",
+   "distinct_child_keys": 1,
+   "orphan_keys": 0,
+   "null_key": false,
+   "parent_duplicate_keys": 0
+  }
+ ],
+ "shared": [
+  {
+   "a": "VOLVE.PRODUCTION_DAILY",
+   "a_col": "wellbore_norm",
+   "b": "VOLVE.DDR_REPORT",
+   "b_col": "wellbore_norm",
+   "label": "Volve wellbore; add a date condition",
+   "a_keys": 7,
+   "b_keys": 26,
+   "matched": 7
+  },
+  {
+   "a": "VOLVE.PRODUCTION_MONTHLY",
+   "a_col": "wellbore_norm",
+   "b": "VOLVE.DDR_REPORT",
+   "b_col": "wellbore_norm",
+   "label": "Volve wellbore; add year and month",
+   "a_keys": 7,
+   "b_keys": 26,
+   "matched": 7
+  },
+  {
+   "a": "VOLVE.WITSML_LOG_PART",
+   "a_col": "wellbore_norm",
+   "b": "VOLVE.DDR_REPORT",
+   "b_col": "wellbore_norm",
+   "label": "Volve wellbore; add a time condition",
+   "a_keys": 25,
+   "b_keys": 26,
+   "matched": 21
+  },
+  {
+   "a": "VOLVE.WITSML_DRILLING_TIME",
+   "a_col": "wellbore_norm",
+   "b": "VOLVE.DDR_REPORT",
+   "b_col": "wellbore_norm",
+   "label": "Volve wellbore; join the UTC day to the report period",
+   "a_keys": 22,
+   "b_keys": 26,
+   "matched": 21
+  },
+  {
+   "a": "VOLVE.WITSML_WELLBORE",
+   "a_col": "wellbore_norm",
+   "b": "VOLVE.DDR_REPORT",
+   "b_col": "wellbore_norm",
+   "label": "Volve wellbore",
+   "a_keys": 25,
+   "b_keys": 26,
+   "matched": 21
+  },
+  {
+   "a": "VOLVE.WITSML_MESSAGE",
+   "a_col": "wellbore_norm",
+   "b": "VOLVE.DDR_REPORT",
+   "b_col": "wellbore_norm",
+   "label": "Volve wellbore",
+   "a_keys": 16,
+   "b_keys": 26,
+   "matched": 16
+  },
+  {
+   "a": "DOCUMENTS.DOCUMENT",
+   "a_col": "wellbore_norm",
+   "b": "VOLVE.DDR_REPORT",
+   "b_col": "wellbore_norm",
+   "label": "Volve wellbore documents",
+   "a_keys": 31,
+   "b_keys": 26,
+   "matched": 25
+  },
+  {
+   "a": "VOLVE.PRODUCTION_DAILY",
+   "a_col": "npd_wellbore_code",
+   "b": "VOLVE.DDR_REPORT",
+   "b_col": "npd_wellbore_number_alias",
+   "label": "NPD numeric wellbore code",
+   "a_keys": 7,
+   "b_keys": 23,
+   "matched": 7
+  },
+  {
+   "a": "HFTS2.SURVEY_STATION",
+   "a_col": "well_id",
+   "b": "HFTS2.LAS_FILE",
+   "b_col": "well_id",
+   "label": "HFTS-2 well label",
+   "a_keys": 6,
+   "b_keys": 5,
+   "matched": 5
+  },
+  {
+   "a": "HFTS2.ROCK_PROPERTY",
+   "a_col": "well_id",
+   "b": "HFTS2.LAS_FILE",
+   "b_col": "well_id",
+   "label": "HFTS-2 well label",
+   "a_keys": 5,
+   "b_keys": 5,
+   "matched": 5
+  },
+  {
+   "a": "HFTS2.FRACTURE_MAP",
+   "a_col": "monitored_well",
+   "b": "HFTS2.LAS_FILE",
+   "b_col": "well_id",
+   "label": "HFTS-2 well label",
+   "a_keys": 2,
+   "b_keys": 5,
+   "matched": 1
+  },
+  {
+   "a": "HFTS2.FIBER_FILE",
+   "a_col": "fiber_well",
+   "b": "HFTS2.LAS_FILE",
+   "b_col": "well_id",
+   "label": "HFTS-2 well label",
+   "a_keys": 2,
+   "b_keys": 5,
+   "matched": 1
+  },
+  {
+   "a": "DOCUMENTS.DOCUMENT",
+   "a_col": "hfts_well_id",
+   "b": "HFTS2.LAS_FILE",
+   "b_col": "well_id",
+   "label": "HFTS-2 well documents",
+   "a_keys": 6,
+   "b_keys": 5,
+   "matched": 5
+  },
+  {
+   "a": "HFTS2.LAS_FILE",
+   "a_col": "LEFT(api_number, 10)",
+   "b": "FRACFOCUS.DISCLOSURE",
+   "b_col": "api_10",
+   "label": "API number, first 10 digits",
+   "a_keys": 6,
+   "b_keys": 239605,
+   "matched": 3
+  },
+  {
+   "a": "NLOG.POROPERM",
+   "a_col": "uwi",
+   "b": "NLOG.DIRECTIONAL_SURVEY",
+   "b_col": "uwi",
+   "label": "NLOG UWI",
+   "a_keys": 1436,
+   "b_keys": 6565,
+   "matched": 1436
+  },
+  {
+   "a": "NLOG.STRATIGRAPHY",
+   "a_col": "uwi",
+   "b": "NLOG.DIRECTIONAL_SURVEY",
+   "b_col": "uwi",
+   "label": "NLOG UWI",
+   "a_keys": 6517,
+   "b_keys": 6565,
+   "matched": 6504
+  },
+  {
+   "a": "NLOG.LAB_MEASUREMENT",
+   "a_col": "uwi",
+   "b": "NLOG.DIRECTIONAL_SURVEY",
+   "b_col": "uwi",
+   "label": "NLOG UWI",
+   "a_keys": 257,
+   "b_keys": 6565,
+   "matched": 257
+  },
+  {
+   "a": "NLOG.GAS_COMPOSITION_SAMPLE",
+   "a_col": "uwi",
+   "b": "NLOG.DIRECTIONAL_SURVEY",
+   "b_col": "uwi",
+   "label": "NLOG UWI",
+   "a_keys": 563,
+   "b_keys": 6565,
+   "matched": 563
+  },
+  {
+   "a": "NLOG.GAS_COMPOSITION_VALUE",
+   "a_col": "sample_nr",
+   "b": "NLOG.GAS_COMPOSITION_SAMPLE",
+   "b_col": "sample_nr",
+   "label": "NLOG gas sample number",
+   "a_keys": 1427,
+   "b_keys": 1427,
+   "matched": 1427
+  },
+  {
+   "a": "NLOG.POROPERM",
+   "a_col": "strat_unit_cd",
+   "b": "NLOG.STRATIGRAPHY",
+   "b_col": "strat_unit_cd",
+   "label": "NLOG stratigraphic unit code",
+   "a_keys": 238,
+   "b_keys": 359,
+   "matched": 238
+  },
+  {
+   "a": "DOCUMENTS.DOCUMENT",
+   "a_col": "rig_hole",
+   "b": "RIG_OPERATIONS.RIG_TELEMETRY",
+   "b_col": "hole",
+   "label": "UT-GOM2-2 hole",
+   "a_keys": 2,
+   "b_keys": 2,
+   "matched": 2
+  }
+ ]
+}
