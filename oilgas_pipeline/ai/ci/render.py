@@ -374,10 +374,10 @@ def render(
     descriptions = {}
     if not thin:
         descriptions.update(
-            VOLVE_AGENT="Volve production, standalone failure counts, ambiguous performance and coded interruptions including challenges to an NPT definition. Owns dated well-specific incident investigations. General report lookups go to Documents.",
+            VOLVE_AGENT="Wellbore production volumes and water fractions (water cut) across any period are Volve measures. Also standalone failure counts, ambiguous performance and coded interruptions including challenges to an NPT definition. Owns dated well-specific incident investigations. General report lookups go to Documents.",
             FRACFOCUS_AGENT="US filings, disclosure operators, source percentages, suppliers and chemical mass, including monitored wells. Stage attribution belongs to Cross Domain.",
             HFTS2_AGENT="Stage counts, start intervals, depth comparisons, proppant and geology. Send every question about gallons or water per stage to Cross Domain.",
-            CROSS_DOMAIN_AGENT="All water or gallons per stage questions, including missing pumped volumes, estimates, attribution and possible explanations for one or many wells. Also equipment counts with report verification and comparisons between sources.",
+            CROSS_DOMAIN_AGENT="Links between distinct sources. Use for disclosed job water per mapped stage, missing pumped stage volumes, stage attribution, equipment counts with report verification or explicit dataset comparisons. A wellbore water fraction belongs to Volve.",
         )
         if docs:
             descriptions.update(
@@ -402,8 +402,12 @@ def render(
             " Preserve prior scope and request the full requested grain, units, identifiers and coverage."
             " For a well-specific dated event, the domain specialist must verify the report in SQL"
             " before using document evidence. General reports belong to Documents, definitions"
-            " to Knowledge, and verified bridges to Cross Domain. Field production fractions belong"
-            " to Volve. A disclosure-only measurement belongs to FracFocus. Stage and rock measurements"
+            " to Knowledge, and verified bridges to Cross Domain. Identify the denominator first."
+            " Water cut or a volume fraction by wellbore uses produced liquids over a period."
+            " Send that single-source measure to Volve, even if the field name is omitted."
+            " Water source shares in filings belong to FracFocus. Water divided by stage count"
+            " needs Cross Domain. If the denominator cannot be inferred, preserve the ambiguity"
+            " and request clarification. Stage and rock measurements"
             " belong to HFTS2. If independent work across domains is needed, identify the unresolved"
             " scope for structured orchestration. Never claim another specialist ran without its result."
             " Carry forward exact citations and flag missing inputs."
