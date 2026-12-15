@@ -22,6 +22,7 @@ DIMENSIONS (
     f.well_key AS f.well_key,
     w.well_name AS w.well_name WITH SYNONYMS ('well alias'),
     s.canonical_supplier AS s.supplier,
+    s.is_placeholder AS s.is_placeholder,
     f.in_scope LABELS = (FILTER) AS (f.date_quality='ok')
 )
 METRICS (

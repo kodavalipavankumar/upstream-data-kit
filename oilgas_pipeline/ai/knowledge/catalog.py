@@ -285,8 +285,14 @@ class Resolver:
         bindings = seed("binding")
         for term in seed("term"):
             if term["status"] != "approved" or (
-                term["approval"] == "local-design-only"
-                and (not lab or target.env != "DEV")
+                term["approval"] != "release-reviewed-v1"
+                and not (
+                    target.env == "DEV"
+                    and (
+                        term["approval"] == "dev-review-v1"
+                        or (lab and term["approval"] == "local-design-only")
+                    )
+                )
             ):
                 continue
             key = term["term_id"]

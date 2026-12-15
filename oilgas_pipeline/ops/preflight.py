@@ -104,7 +104,7 @@ def role_audit(r):
             for grant in grants:
                 if (
                     grant["granted_on"] in {"ROLE", "ACCOUNT"}
-                    or denied in grant["name"]
+                    or denied in grant["name"].partition(".")[0]
                     or grant["name"].startswith("OILGAS_OPS.CONTROL_PLANE")
                     and suffix in {"DEV_CI", "PROD_DEPLOY", "DEV_AUTHOR"}
                 ):
