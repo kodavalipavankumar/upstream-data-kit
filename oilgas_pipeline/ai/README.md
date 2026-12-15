@@ -1,6 +1,6 @@
 # Oil and gas AI implementation
 
-The working path is local. Start with the acceptance report (retained locally), personal account inventory (retained locally) and [operator runbook](../docs/runbooks/OPERATIONS.md). The [architecture](../docs/architecture/SYSTEM_ARCHITECTURE.md) describes which integrations have run.
+The local suite and restricted Snowflake trial have both run. DEV includes versioned specialists, Search and managed MCP. Experimental PROD is a held validation candidate. Start with the acceptance report (retained locally), personal account inventory (retained locally) and [operator runbook](../docs/runbooks/OPERATIONS.md). The [architecture](../docs/architecture/SYSTEM_ARCHITECTURE.md) describes which integrations have run.
 
 ## Repeat local checks
 
