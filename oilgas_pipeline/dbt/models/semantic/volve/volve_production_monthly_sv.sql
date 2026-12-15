@@ -28,11 +28,15 @@ METRICS (
     f.stream_hours AS sum(f.on_stream_hrs)
 )
 COMMENT = 'Volve monthly wellbore production in Sm3'
-AI_SQL_GENERATION 'Volve monthly wellbore production in Sm3. Use the period ratio and report missing coverage. Preserve NULLs and identify coverage.'
+AI_SQL_GENERATION 'Volve monthly wellbore production in Sm3. Use period_water_cut, the fractional ratio of summed water to summed water plus oil. Report missing coverage. In outer SELECT and ORDER BY use the unqualified output column names, without f or w prefixes. Preserve NULLs and identify coverage.'
 AI_VERIFIED_QUERIES (
     by_wellbore_norm AS (
         QUESTION 'Show total oil sm3 by wellbore norm'
         SQL 'SELECT * FROM SEMANTIC_VIEW({{ this }} DIMENSIONS f.wellbore_norm METRICS f.total_oil_sm3)'
+    ),
+    water_by_wellbore AS (
+        QUESTION 'Compare the period water fraction and liquid components for each Volve wellbore'
+        SQL 'SELECT * FROM SEMANTIC_VIEW({{ this }} DIMENSIONS f.wellbore_norm METRICS f.total_oil_sm3, f.total_water_sm3, f.period_water_cut) ORDER BY period_water_cut DESC NULLS LAST'
     ),
     last_positive AS (
         QUESTION 'When did each Volve wellbore last produce oil?'

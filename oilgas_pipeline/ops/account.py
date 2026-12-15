@@ -12,13 +12,18 @@ JOBS = {
 }
 
 
-def identity(repository, repository_id, job):
+def identity(repository, repository_id, job, *, owner_id=None):
     if not re.fullmatch(r"[\w-]+/[\w.-]+", repository, re.ASCII) or not re.fullmatch(
         "[1-9][0-9]*", repository_id
     ):
         raise ValueError("GitHub identity")
     role, branch, audience = JOBS[job]
     user = "OILGAS_" + role + "_SVC"
+    if owner_id is not None:
+        if not re.fullmatch("[1-9][0-9]*", owner_id):
+            raise ValueError("immutable GitHub owner ID")
+        owner, slug = repository.split("/")
+        repository = f"{owner}@{owner_id}/{slug}@{repository_id}"
     return (
         f"ALTER USER {user} SET WORKLOAD_IDENTITY=(TYPE=OIDC ISSUER='https://token.actions.githubusercontent.com' "
         f"SUBJECT='repo:{repository}:ref:refs/heads/{branch}' OIDC_AUDIENCE_LIST=('oilgas-{audience}-{repository_id}'));",
@@ -88,6 +93,8 @@ if __name__ == "__main__":
     p.add_argument("release")
     p.add_argument("repository")
     p.add_argument("--repository-id")
+    p.add_argument("--owner-id", help="GitHub numeric owner ID for immutable subjects")
+    p.add_argument("--legacy-subject", action="store_true")
     p.add_argument("--job", choices=JOBS)
     p.add_argument(
         "--step", choices=["bind", "open", "close", "unbind"], default="bind"
@@ -97,10 +104,14 @@ if __name__ == "__main__":
     if a.phase == "control":
         print(*control_grants(), sep="\n")
     elif a.phase == "identity":
+        if (a.owner_id is not None) == a.legacy_subject:
+            p.error(
+                "Specify the observed subject format with --owner-id or --legacy-subject"
+            )
         if t.env != "DEV" or not a.job or not a.repository_id:
             p.error("DEV jobs require repository ID and job")
         print(
-            identity(a.repository, a.repository_id, a.job)[
+            identity(a.repository, a.repository_id, a.job, owner_id=a.owner_id)[
                 ["bind", "open", "close", "unbind"].index(a.step)
             ]
         )

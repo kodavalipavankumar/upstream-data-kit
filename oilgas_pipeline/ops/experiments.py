@@ -163,7 +163,18 @@ def verify_seal(run, t, versions, seal):
     return proof
 
 
-def collect(a, t, b, versions, op, indices, seconds=590, *, seal=None):
+def collect(
+    a,
+    t,
+    b,
+    versions,
+    op,
+    indices,
+    seconds=590,
+    *,
+    seal=None,
+    development_regression=False,
+):
     """Collect isolated DEV comparisons or ordinary single-turn cases on a sealed graph."""
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
@@ -178,7 +189,11 @@ def collect(a, t, b, versions, op, indices, seconds=590, *, seal=None):
     from ops.traces import monitor_sql, read_child
 
     prod = t.env == "PROD"
-    jobs = list(matrix(release=True)) if prod else assignments()
+    if development_regression and (prod or seal is not None or t.release == "R0001"):
+        raise PermissionError("DEV regression only")
+    jobs = (
+        list(matrix(release=True)) if prod or development_regression else assignments()
+    )
     if prod:
         from ai.release.closure import CORE, ROOT_AGENT
 
@@ -216,6 +231,15 @@ def collect(a, t, b, versions, op, indices, seconds=590, *, seal=None):
             ):
                 raise PermissionError("needs dedicated principal, connector or thread")
             children = [(ROOT_AGENT, case["question"])]
+        elif development_regression:
+            case = catalog()[0][job["case"]]
+            if (
+                case["split"] != "development"
+                or "MCP" in case["routes"]
+                or case["status"] == "DENIED"
+            ):
+                raise PermissionError("no protected or negative role cases")
+            children = [("MASTER_ORCHESTRATOR", case["question"])]
         else:
             children = tasks(job)
         if not children:
@@ -227,6 +251,7 @@ def collect(a, t, b, versions, op, indices, seconds=590, *, seal=None):
     stop = Event()
     evidence = {
         "versions": versions,
+        "development_regression": development_regression,
         "matrix": digest(jobs),
         "timings": {},
         "events": {},

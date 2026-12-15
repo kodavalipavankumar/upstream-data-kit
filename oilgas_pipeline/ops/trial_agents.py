@@ -113,7 +113,7 @@ def ask(r, t, budget, op, name, version, question, cap=95):
         op,
         obj.get("status"),
         obj.get("code"),
-        str(obj.get("message", ""))[:160],
+        bool(obj.get("message")),
         tools,
         round(elapsed, 2),
         usage,

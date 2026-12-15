@@ -11,7 +11,8 @@ unit_convert:
     when 'psi/kPa' then amount*6.894757293168 when 'kPa/psi' then amount/6.894757293168
     when 'US gal/m3' then amount*0.003785411784 when 'm3/US gal' then amount/0.003785411784 end
 resolve_well_id:
-  description: Exact scoped well identity candidates. Require one match
+  description: Exact well lookup. Pass the dataset code hfts2 for a monitored lateral, fracfocus for a filing, volve for a Norwegian wellbore, nlog or ut_gom2 for those datasets. Require one match. INVALID means wrong input, never absence.
+  datasets: [volve, hfts2, fracfocus, nlog, ut_gom2]
   args: {well: string, domain: string}
   query: |
     select well_key,hfts_well_id,well_name,api_10 from {{ mart }}.dim_well

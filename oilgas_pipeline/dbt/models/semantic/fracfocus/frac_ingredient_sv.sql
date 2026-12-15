@@ -35,8 +35,12 @@ METRICS (
     f.disclosures AS count(distinct case when f.date_quality='ok' and f.ingredients_id is not null and not s.is_placeholder then f.disclosure_id end)
 )
 COMMENT = 'Ingredient source records'
-AI_SQL_GENERATION 'Ingredient source records. Use ingredient_records to count eligible registry rows. Limit to date_quality ok, non-null ingredients_id and is_placeholder false before grouping. For reported mass deduplicate disclosure_id, purpose_id, ingredients_id, ingredient_name and mass_ingredient_lb first. Supplier does not establish contractor. Preserve NULLs and identify coverage.'
+AI_SQL_GENERATION 'For monitored wells filter w.hfts_well_id by the literal HFTS code. Return all requested ingredient groups with ingredient_records greater than zero. Use ingredient_records to count eligible registry rows. Limit to date_quality ok, non-null ingredients_id and is_placeholder false before grouping. For reported mass deduplicate disclosure_id, purpose_id, ingredients_id, ingredient_name and mass_ingredient_lb first. Supplier does not establish contractor. Preserve NULLs and identify coverage.'
 AI_VERIFIED_QUERIES (
+    by_monitored_lateral AS (
+        QUESTION 'What mass in pounds was reported per ingredient and monitored well in eligible disclosures?'
+        SQL 'SELECT * FROM SEMANTIC_VIEW({{ this }} DIMENSIONS w.hfts_well_id, f.ingredient_name METRICS f.ingredient_records, f.reported_mass_lb) WHERE hfts_well_id IS NOT NULL AND ingredient_records > 0'
+    ),
     by_ingredient_name AS (
         QUESTION 'Show ingredient records by ingredient name'
         SQL 'SELECT * FROM SEMANTIC_VIEW({{ this }} DIMENSIONS f.ingredient_name METRICS f.ingredient_records)'

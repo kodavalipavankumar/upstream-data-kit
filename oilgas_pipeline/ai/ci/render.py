@@ -44,6 +44,13 @@ def custom(target, name, tool):
     guard = " or ".join(
         f":{k} is null or length(:{k}) not between 1 and 128" for k in args
     )
+    if "datasets" in tool:
+        datasets = tool["datasets"]
+        if name != "resolve_well_id" or not datasets or any(
+            not re.fullmatch("[a-z][a-z0-9_]*", d) for d in datasets
+        ):
+            raise ValueError("invalid well dataset")
+        guard += " or :domain not in (" + ",".join(f"'{d}'" for d in datasets) + ")"
     return f"""create procedure {identifier}({signature}) returns variant language sql execute as caller as $$
 declare result variant;
 begin
@@ -276,6 +283,8 @@ def render(
                 " Verify Volve Search hits using get_report_evidence_v2 with the exact document identifier"
                 " from the citation title. Compare the well, date, revision, page and hash before quoting."
                 " If a specific well and incident date are supplied, find its report in SQL first."
+                " Cite the matching Cortex Search result directly on every quoted passage in your own"
+                " answer. A lookup result or a reference supplied later by the router is insufficient."
             )
         if context and agent["views"]:
             spec["instructions"]["orchestration"] += (
@@ -303,8 +312,13 @@ def render(
         if name == "FRACFOCUS_AGENT" and not thin:
             spec["instructions"]["orchestration"] += (
                 " Clarify an unspecified percentage denominator through the terminology resolver."
-                " Resolve a monitored lateral through resolve_well_id in hfts2 and use its exact API"
-                " for disclosure queries. For ingredient mass use the deduplicated ingredient view,"
+                " For ingredient mass by monitored lateral, send the literal HFTS code to"
+                " fracfocus_sv07 as w.hfts_well_id. This dimension already joins the filing to"
+                " the monitored well. Group by ingredient_name, sum reported_mass_lb and keep all"
+                " groups with eligible records. A list of disclosures alone cannot answer a mass question."
+                " For ambiguous well names only, use resolve_well_id with domain hfts2 for monitored"
+                " laterals and fracfocus for filing names. Correct an invalid dataset before continuing."
+                " Require a unique match before filtering by well_key. Apply the mass grain rules,"
                 " excluding supplier placeholders and missing ingredient IDs. Reported source share"
                 " counts eligible nonblank source records, never gallons."
             )

@@ -17,6 +17,36 @@ from hashlib import sha256
 
 
 class Boundaries(TestCase):
+    def test_dataset_and_complete_query_examples(self):
+        from ai.ci.render import custom, read
+        from ai.ci.full import verified_queries
+
+        t = Target("DEV", "R0005")
+        config = read("tools/registry.yaml")["resolve_well_id"]
+        sql = custom(t, "resolve_well_id", config)
+        self.assertIn(
+            ":domain not in ('volve','hfts2','fracfocus','nlog','ut_gom2')", sql
+        )
+        with self.assertRaises(ValueError):
+            custom(t, "resolve_well_id", dict(config, datasets=["volve'"]))
+        queries = verified_queries(t)
+        self.assertEqual(len(queries), 22)
+        self.assertIn("ORDER BY period_water_cut", queries["SV01_2"])
+        self.assertIn("w.hfts_well_id", queries["SV07"])
+        self.assertIn("ingredient_records > 0", queries["SV07"])
+
+    def test_immutable_subject(self):
+        from ops.account import identity
+
+        claim = identity("team/example", "246", "candidate", owner_id="135")[0]
+        self.assertIn(
+            "SUBJECT='repo:team@135/example@246:ref:refs/heads/lab-candidate'", claim
+        )
+        self.assertIn("OIDC_AUDIENCE_LIST=('oilgas-dev-246')", claim)
+        with self.assertRaises(ValueError):
+            identity("team/example", "246", "candidate", owner_id="135'")
+        self.assertNotIn("repo:team/example:ref:", claim)
+
     def test_azure(self):
         for name in ("validate", "dev"):
             cfg = yaml.safe_load(

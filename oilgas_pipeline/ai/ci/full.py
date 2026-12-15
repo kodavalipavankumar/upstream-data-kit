@@ -9,7 +9,24 @@ from ai.ci.render import read
 from ai.release.snapshot import digest
 from ops.session import records
 from ops.augmented import search
-from ops.validation import example_queries
+from ai.ci.semantic import views
+
+
+def verified_queries(target):
+    """Run every registered example, including additional queries on the same view."""
+    result = {}
+    for key, view in views(target).items():
+        section = view["ddl"].split("AI_VERIFIED_QUERIES (", 1)[1]
+        statements = re.findall(r"^\s*SQL '(SELECT [^']+)'\s*$", section, re.M)
+        if not statements or len(statements) != len(
+            re.findall(r"^\s*QUESTION ", section, re.M)
+        ):
+            raise ValueError("missing or malformed semantic example " + key)
+        for i, sql in enumerate(statements, 1):
+            if sql.count("SEMANTIC_VIEW(" + view["name"] + " ") != 1 or ";" in sql:
+                raise ValueError("wrong semantic example " + key)
+            result[key if i == 1 else f"{key}_{i}"] = sql
+    return result
 
 
 def reviewed(cur, t, checksum, as_of):
@@ -120,7 +137,7 @@ def deploy(candidate, artifacts, folder, corpus, *, wait_seconds=300):
             ):
                 raise ValueError("import drift")
             evidence["versions"][name] = dict(query=cur.sfqid, spec=digest(expected))
-        for key, sql in example_queries(t).items():
+        for key, sql in verified_queries(t).items():
             (n,) = candidate.run(key, "select count(*) from (" + sql + ")").fetchone()
             if n <= 0:
                 raise ValueError("empty semantic view " + key)
