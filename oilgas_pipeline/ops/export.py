@@ -9,6 +9,14 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
+# These PDFs belong in Git only. Pin each path to its reviewed Git blob so
+# replacements require review and binary documents stay out of the source ZIP.
+DOCUMENT_BLOBS = {
+    "oilgas_pipeline/docs/Agent-DevOps-on-Snowflake-Architecture-Brief.pdf": b"766ffe633c698d2322d9cd16667b9b2e1fe5c469",
+    "oilgas_pipeline/docs/Snowflake-AI-Systems-Version-Control-Brief.pdf": b"4d368f079c679a1fc6fa4387cec5a8c30e21d3ff",
+    "oilgas_pipeline/docs/Snowflake_Agent_Architecture_Proposal_Management_v2.pdf": b"ddce92e261bddfa40fcb9a5c9a88eea0e0f23d49",
+    "oilgas_pipeline/docs/Snowflake_Agent_Architecture_Proposal_Management_v3.pdf": b"882984a09fb7cc4f376d4382ea3bac6fd12b67c3",
+}
 FORBIDDEN = re.compile(
     r"(?i)(?:[a-z]:[\\/]|/)(?:users|home)[\\/]|github_pat_[a-z0-9_]{20,}|"
     r"gh[pousr]_[a-z0-9]{20,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|"
@@ -86,15 +94,31 @@ def objects(ids):
         yield kind, data
 
 
-def checked_index():
-    """Return exact staged bytes. The working tree may contain private inputs."""
+def reviewed_document(name, oid):
+    if name not in DOCUMENT_BLOBS:
+        return False
+    if oid != DOCUMENT_BLOBS[name]:
+        raise ValueError("Unreviewed document revision " + name)
+    return True
+
+
+def indexed_sources():
+    """Map tracked source paths to Git object IDs, validating separate PDFs."""
     paths = {}
     for record in git("ls-files", "--stage", "-z").rstrip(b"\0").split(b"\0"):
         meta, name = record.split(b"\t", 1)
         mode, oid, stage = meta.split()
         if mode != b"100644" or stage != b"0":
             raise ValueError("Unexpected mode or unresolved index")
-        paths[name.decode()] = oid
+        path = name.decode()
+        if not reviewed_document(path, oid):
+            paths[path] = oid
+    return paths
+
+
+def checked_index():
+    """Return exact staged bytes. The working tree may contain private inputs."""
+    paths = indexed_sources()
     check_paths(paths)
     terms = private_terms()
     files = {}
@@ -110,14 +134,15 @@ def check_history():
     names = set(
         git("log", "--all", "--format=", "--name-only", "-z").decode().split("\0")
     )
-    check_paths(names - {""})
-    records = [
-        line.partition(b" ")
-        for line in git("rev-list", "--objects", "--all").splitlines()
-    ]
+    check_paths(names - {""} - DOCUMENT_BLOBS.keys())
+    records = []
+    for line in git("rev-list", "--objects", "--all").splitlines():
+        oid, _, name = line.partition(b" ")
+        if not reviewed_document(name.decode(), oid):
+            records.append((oid, name))
     terms = private_terms()
     count = 0
-    for (_, _, name), (kind, data) in zip(
+    for (_, name), (kind, data) in zip(
         records, objects([r[0] for r in records]), strict=True
     ):
         if kind == b"blob":

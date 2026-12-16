@@ -2,12 +2,12 @@
 
 import json
 import re
-import subprocess
 import yaml
 from ai.ci.semantic import ROOT, Target
 from ai.ci.render import render, read
 from ai.release.package import sources
 from ai.knowledge.catalog import Resolver
+from ops.export import indexed_sources
 
 
 def check():
@@ -22,14 +22,7 @@ def check():
         if p.endswith((".yml", ".yaml")):
             yaml.safe_load(s)
     if (ROOT.parent / ".git").exists():
-        tracked = (
-            subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT.parent)
-            .decode()
-            .split("\0")
-        )
-        for rel in tracked:
-            if not rel:
-                continue
+        for rel in indexed_sources():
             raw = (ROOT.parent / rel).read_text(encoding="utf-8-sig")
             if re.search(
                 r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{50,}",
