@@ -1,8 +1,25 @@
 calculate_water_cut:
+  contract:
+    version: 1
+    kind: water_cut
+    scope: structured
+    provenance: nonnegative same-unit volumes
+    columns: {fraction: number}
+    units: {fraction: fraction}
+    dependencies: {oil: [total_oil_sm3], water: [total_water_sm3]}
+    required_edges: [oil, water]
   description: Return produced water fraction from two nonnegative volumes in the same unit
   args: {oil: number, water: number}
   expression: "case when oil>=0 and water>=0 then water/nullif(oil+water,0) end"
 unit_convert:
+  contract:
+    version: 1
+    kind: convert
+    scope: structured
+    provenance: declared unit factors
+    columns: {converted: number}
+    units: {converted: to_unit}
+    dependencies: {amount: [water_gal, job_gallons, total_base_water_volume_gal, depth_md_ft, max_md_m, max_tvd_m, distance_m, max_pressure_kpa, peak_spp_psi]}
   description: Convert feet and metres, psi and kPa, or US gallons and cubic metres
   args: {amount: number, from_unit: string, to_unit: string}
   expression: |
@@ -11,6 +28,15 @@ unit_convert:
     when 'psi/kPa' then amount*6.894757293168 when 'kPa/psi' then amount/6.894757293168
     when 'US gal/m3' then amount*0.003785411784 when 'm3/US gal' then amount/0.003785411784 end
 resolve_well_id:
+  contract:
+    version: 1
+    kind: resolve_well
+    scope: structured
+    provenance: MART.DIM_WELL
+    columns: {well_key: text, hfts_well_id: text, well_name: text, api_10: text}
+    keys: [well_key]
+    max_rows: 6
+    dependencies: {}
   description: Exact well lookup. Pass the dataset code hfts2 for a monitored lateral, fracfocus for a filing, volve for a Norwegian wellbore, nlog or ut_gom2 for those datasets. Require one match. INVALID means wrong input, never absence.
   datasets: [volve, hfts2, fracfocus, nlog, ut_gom2]
   args: {well: string, domain: string}
@@ -20,21 +46,63 @@ resolve_well_id:
     and upper(:well) in (upper(well_key),upper(hfts_well_id),upper(well_name),upper(volve_wellbore_norm),api_10)
     order by well_key limit 6
 well_360:
+  contract:
+    version: 1
+    kind: coverage
+    scope: structured
+    provenance: MART.AGG_WELL_DOMAIN_COVERAGE
+    columns: {well_key: text, domain_name: text, records: number, first_day: date, last_day: date}
+    units: {records: rows}
+    keys: [well_key, domain_name]
+    dependencies: {resolved_key: [well_key]}
+    required_edges: [resolved_key]
+    max_rows: 5
   description: Per-domain record counts and coverage days for a resolved well
   args: {resolved_key: string}
   query: |
     select * from {{ mart }}.agg_well_domain_coverage where well_key=:resolved_key order by domain_name limit 5
 get_hfts_job_stage_metric:
+  contract:
+    version: 1
+    kind: bridge
+    scope: structured
+    provenance: MART.AGG_FRAC_JOB_STAGE
+    columns: {well_key: text, hfts_well_id: text, api_10: text, disclosure_id: text, operator_name: text, job_start_date: date, job_end_date: date, first_day: date, last_day: date, candidate_count: number, match_status: text, evidence_method: text, date_precision: text, total_base_water_volume_gal: number, mapped_stages: number, estimated_gal_per_mapped_stage: number, limitation: text}
+    units: {total_base_water_volume_gal: US gal, mapped_stages: stages, estimated_gal_per_mapped_stage: US gal/stage, candidate_count: filings}
+    keys: [well_key, disclosure_id]
+    dependencies: {resolved_key: [well_key], filing: [disclosure_id]}
+    required_edges: [resolved_key]
+    max_rows: 2
   description: Calendar match, limitations and estimated gallons per mapped stage for one exact filing
   args: {resolved_key: string, filing: string}
   query: |
     select * from {{ mart }}.agg_frac_job_stage where well_key=:resolved_key and disclosure_id=:filing limit 2
 get_data_coverage:
+  contract:
+    version: 1
+    kind: quality
+    scope: structured
+    provenance: MART.RPT_DATA_QUALITY_CHECKS
+    columns: {dataset: text, check_name: text, table_name: text, rows_flagged: number, rows_checked: number, handling: text}
+    units: {rows_flagged: rows, rows_checked: rows}
+    keys: [dataset, check_name]
+    dependencies: {}
+    max_rows: 20
   description: Source quality flags for one dataset, without adding overlapping counts
   args: {source_name: string}
   query: |
     select * from {{ mart }}.rpt_data_quality_checks where upper(dataset)=upper(trim(:source_name)) order by check_name limit 20
 resolve_approved_term:
+  contract:
+    version: 1
+    kind: resolver
+    scope: structured
+    provenance: KNOWLEDGE.GLOSSARY
+    columns: {term_id: text, definition: text, revision: number, logical_resource_id: text, field: text, grain: text, units: text, source: text, role_scope: text}
+    units: {revision: revision}
+    keys: [term_id]
+    dependencies: {}
+    max_rows: 4
   description: Exact approved domain term and metric binding. Clarify zero or multiple results
   args: {term: string, domain_name: string}
   query: |
@@ -42,6 +110,16 @@ resolve_approved_term:
     where role_scope='structured' and domain=:domain_name and (lower(trim(:term)) in (lower(term_id),lower(label))
     or array_contains(lower(trim(:term))::variant,split(lower(synonyms),'|'))) order by term_id limit 4
 get_report_evidence_v2:
+  contract:
+    version: 1
+    kind: report
+    scope: operations
+    provenance: KNOWLEDGE.OPERATIONS_DOC_SOURCE
+    columns: {ddr_report_id: text, doc_id: text, revision_id: text, content_hash: text, well_key: text, report_date: date, title: text, page_number: number, chunk_id: text, excerpt: passage}
+    units: {page_number: page}
+    keys: [doc_id, revision_id, chunk_id]
+    dependencies: {report: [doc_id, document, pdf_doc_id, report_id]}
+    max_rows: 5
   description: Read an approved Volve report by exact DOC_ID from Search or exact DDR_REPORT_ID from SQL. Never pass a printed report number. Match the original page and revision before quoting.
   args: {report: string}
   query: |
@@ -51,8 +129,78 @@ get_report_evidence_v2:
     qualify min(doc_id) over ()=max(doc_id) over () and min(ddr_report_id) over ()=max(ddr_report_id) over ()
     order by page_number,chunk_index,chunk_id limit 5
 document_link:
+  contract:
+    version: 1
+    kind: link
+    scope: operations
+    provenance: KNOWLEDGE.OPERATIONS_DOC_SOURCE
+    columns: {doc_id: text, revision_id: text, original: stage_url}
+    keys: [doc_id, revision_id]
+    dependencies: {document: [doc_id, document, pdf_doc_id]}
+    max_rows: 2
   description: Stage URL for an approved operational report ID under caller privileges
   args: {document: string}
   query: |
     select distinct doc_id,revision_id,build_stage_file_url(@{{ ai }}.ORIGINALS,stage_path) as original
     from {{ knowledge }}.operations_doc_source where doc_id=:document limit 2
+get_hfts_stage_population:
+  contract:
+    version: 1
+    kind: bridge
+    scope: structured
+    provenance: MART.AGG_FRAC_JOB_STAGE
+    columns: {hfts_well_id: text, job_proxy_gal: number, well_key: text, disclosure_id: text, mapped_stages: number, total_base_water_volume_gal: number, match_status: text, first_day: date, last_day: date, job_start_date: date, job_end_date: date}
+    units: {job_proxy_gal: US gal/stage, mapped_stages: stages, total_base_water_volume_gal: US gal}
+    keys: [hfts_well_id]
+    dependencies: {}
+    max_rows: 100
+    population: all_monitored
+  description: Job water proxy per mapped stage, including unavailable or ambiguous mappings as NULL. Supply population all_monitored or one exact monitored lateral ID.
+  args: {population: string}
+  query: |
+    select hfts_well_id,
+           iff(count(*)=1 and min(match_status)='MATCHED',min(estimated_gal_per_mapped_stage),null) as job_proxy_gal,
+           min(well_key) as well_key, iff(count(*)=1,min(disclosure_id),null) as disclosure_id,
+           min(mapped_stages) as mapped_stages,
+           iff(count(*)=1,min(total_base_water_volume_gal),null) as total_base_water_volume_gal,
+           iff(count(*)=1,min(match_status),'AMBIGUOUS') as match_status,
+           min(first_day) as first_day,max(last_day) as last_day,
+           iff(count(*)=1,min(job_start_date),null) as job_start_date,
+           iff(count(*)=1,min(job_end_date),null) as job_end_date
+    from {{ mart }}.agg_frac_job_stage where :population='all_monitored' or upper(hfts_well_id)=upper(:population)
+    group by hfts_well_id order by hfts_well_id limit 100
+get_reviewed_definition:
+  contract:
+    version: 1
+    kind: knowledge
+    scope: structured
+    provenance: KNOWLEDGE.GLOSSARY
+    columns: {term_id: text, definition: text, revision: number, logical_resource_id: text, field: text, grain: text, units: text, source: text, role_scope: text}
+    units: {revision: revision}
+    keys: [term_id]
+    dependencies: {metric: [job_proxy_gal, estimated_gal_per_mapped_stage]}
+    required_edges: [metric]
+    aliases: {estimated_gal_per_mapped_stage: job_proxy_gal}
+    max_rows: 2
+  description: Retrieve the reviewed definition and interpretation limits of an observed bridge metric by its approved term and canonical field.
+  args: {approved_term: string, metric: string}
+  query: |
+    select term_id,definition,revision,logical_resource_id,field,grain,units,source,role_scope
+    from {{ knowledge }}.glossary where role_scope='structured' and term_id=:approved_term and field=:metric limit 2
+check_metric_coverage:
+  contract:
+    version: 1
+    kind: abstain
+    scope: structured
+    provenance: INFORMATION_SCHEMA.SEMANTIC_METRICS
+    columns: {semantic_view_name: text, metric: text, exact_match: boolean}
+    keys: [semantic_view_name, metric]
+    dependencies: {}
+    max_rows: 100
+  description: Verify the available measures for one entitled semantic view before abstaining on an unavailable measure. Supply the native view name and exact requested metric wording.
+  args: {view_name: string, requested: string}
+  query: |
+    select semantic_view_name,name as metric,lower(name)=lower(trim(:requested)) as exact_match
+    from {{ database }}.information_schema.semantic_metrics
+    where semantic_view_schema='{{ ai_schema }}' and semantic_view_name=upper(:view_name)
+    order by name limit 100

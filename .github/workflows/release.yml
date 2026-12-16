@@ -1,4 +1,5 @@
 name: Full DEV candidate
+run-name: ${{ inputs.phase }} ${{ inputs.release_id }} ${{ inputs.sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -59,6 +60,7 @@ jobs:
       - run: python -m ai.ci.check
       - run: python -m unittest discover -s tests
       - name: Deploy full DEV graph
+        id: publish
         run: python -m ai.ci.candidate
         env:
           REVIEWED_SHA: ${{ inputs.sha }}
@@ -77,3 +79,7 @@ jobs:
           SNAPSHOT: ${{ inputs.snapshot }}
           CORPUS: ${{ inputs.corpus }}
           AS_OF: ${{ inputs.as_of }}
+      - name: Delivery ${{ steps.publish.outputs.delivery }}
+        env:
+          COMMITMENT: ${{ steps.publish.outputs.delivery }}
+        run: '[[ "$COMMITMENT" =~ ^[a-f0-9]{64}$ ]]'

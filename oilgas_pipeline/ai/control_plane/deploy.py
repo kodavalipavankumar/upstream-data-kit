@@ -1,15 +1,12 @@
-"""Promotion and rollback under separate sessions using the protected journal as authority."""
+"""Compatible control migration under the protected owner. No activation via this module."""
 
-import re
-from ai.control_plane.evidence import (
-    PLANE,
-    _owner,
-    definition,
-    transition,
-    smoke,
-    reconcile,
-)
+import argparse
+import os
+
+from ai.control_plane.evidence import PLANE, _owner
 from ai.release.snapshot import digest
+from ai.release.verify import reader_session
+from ops.session import script
 
 
 def route(run):
@@ -22,148 +19,108 @@ def route(run):
     return rows[0] if rows else None
 
 
-def move(
-    promoter,
-    validator,
-    consumer,
-    owner,
-    op,
-    prior,
-    graph,
-    expected,
-    inspect,
-    probe,
-    *,
-    rollback=False,
-):
-    """Use the independently deployed validator's live inventory and frozen smoke runner.
+def install(run):
+    _owner(run, "RELEASE_OWNER")
+    script(run, "ai/control_plane/install.sql")
 
-    inspect(validator, graph) must re-read all dependency types. probe(consumer, endpoint,
-    operation, digest) runs the real consumer suite and supplies case-bound receipts.
-    No intake of a candidate-supplied status file. Journal recovery never repeats a commit.
-    """
-    if not re.fullmatch("[a-zA-Z0-9_-]{1,64}", op) or graph["release"] in (
-        "R0001",
-        "R0002",
+    def pointer():
+        rows = run.sql(
+            "select release_id,digest,endpoint,pending_op from "
+            + PLANE
+            + "ACTIVE_RELEASE where environment='PROD'"
+        ).fetchall()
+        if len(rows) != 1 or rows[0][3] is not None:
+            raise PermissionError("reconcile existing route before migration")
+        return rows[0]
+
+    before = pointer()
+    tables = run.rows("show tables in schema OILGAS_OPS.CONTROL_PLANE")
+    if not tables or any(r["owner"] != "OILGAS_RELEASE_OWNER" for r in tables):
+        raise PermissionError("foreign control owner")
+    columns = run.rows("describe table " + PLANE + "ACTIVE_RELEASE")
+    if any(c["name"] == "VERIFY_OP" for c in columns) and run.sql(
+        "select verify_op from " + PLANE + "ACTIVE_RELEASE where environment='PROD'"
+    ).fetchone() != (None,):
+        raise PermissionError("provisional activation")
+    script(run, "ops/serving.sql")
+    if pointer() != before:
+        raise PermissionError("route changed during migration")
+    for name in (
+        "SEALED_RELEASE_MANIFEST",
+        "VALIDATION_ATTESTATION",
+        "HARNESS_POLICY",
+        "ACTIVE_RELEASE",
+        "RELEASE_OPERATIONS",
+        "ROUTE_SMOKE",
+        "ROUTE_AUTHORIZATIONS",
     ):
-        raise ValueError("target or operation")
-    rid = graph["release"]
-    if prior is not None and prior[0] in (rid, "R0001", "R0002"):
-        raise ValueError("prior route")
-    _owner(validator, "VALIDATOR")
-    _owner(owner, "RELEASE_OWNER")
-    _owner(promoter, "PROD_PROMOTE")
-    _owner(consumer, "PROD_CONSUMER")
+        if any(
+            r["grantee_name"] != "OILGAS_RELEASE_OWNER"
+            and not (
+                (
+                    name in {"ACTIVE_RELEASE", "RELEASE_OPERATIONS"}
+                    and r["privilege"] == "SELECT"
+                    and r["grantee_name"] == "OILGAS_PROD_PROMOTE"
+                )
+                or (
+                    name == "HARNESS_POLICY"
+                    and r["privilege"] == "SELECT"
+                    and r["grantee_name"] == "OILGAS_VALIDATOR"
+                )
+                or (
+                    name in {"VALIDATION_ATTESTATION", "ROUTE_SMOKE"}
+                    and r["privilege"] == "INSERT"
+                    and r["grantee_name"] == "OILGAS_VALIDATOR"
+                )
+            )
+            for r in run.rows("show grants on table " + PLANE + name)
+        ):
+            raise PermissionError("excess grant on " + name)
+    route_state = run.sql(
+        "select release_id,digest,endpoint from " + PLANE + "CONSUMER_ROUTE"
+    ).fetchall()
+    if route_state != ([before[:3]] if before[0] else []):
+        raise PermissionError("route changed or ineligible after migration")
+    return digest(before)
 
-    def eligible():
-        item = definition(graph, inspect(validator, graph), expected)
-        target = (
-            rid,
-            digest(item),
-            "OILGAS_GOLD_PROD.AI_"
-            + rid
-            + ".MASTER_ORCHESTRATOR!"
-            + item["master_version"],
-        )
-        rows = owner.sql(
-            "select release_id,digest,endpoint from "
-            + PLANE
-            + "ELIGIBLE_RELEASE where release_id=%s",
-            params=(rid,),
-        ).fetchall()
-        if rows != [target]:
-            raise PermissionError("ineligible or stale target")
-        return target
 
-    target = eligible()
-    old = prior[0] if prior else None
+def main():
+    from ai.release.package import checkout
+    from ops.account import control_grants, serving_grants
+    from ops.allowance import lease
+    from ops.session import session
 
-    def change(action):
-        return transition(
-            promoter, op, old, rid, target[1], action, prior[1] if prior else None
-        )
-
-    def verify():
-        if eligible() != target or route(consumer) != target:
-            raise PermissionError("consumer or dependency drift")
-
-    seen = set()
-
-    def evidence():
-        result = probe(consumer, target[2], op, target[1])
-        from ai.control_plane.evidence import validate_smoke
-
-        validate_smoke(op, target[1], result)
-        identifiers = {r["request_id"] for r in result.values()}
-        if seen & identifiers:
-            raise PermissionError("reused smoke observation")
-        seen.update(identifiers)
-        return result
-
-    state = reconcile(promoter, op)
-    action = "ROLLBACK" if rollback else "PREPARE"
-    if state != "NOT_STARTED":
-        history = promoter.sql(
-            "select expected_prior,requested,request_digest,phase from "
-            + PLANE
-            + "RELEASE_OPERATIONS where operation_id=%s order by recorded_at",
-            params=(op,),
-        ).fetchall()
-        if promoter.sql(
-            "select distinct prior_digest from "
-            + PLANE
-            + "RELEASE_OPERATIONS where operation_id=%s",
-            params=(op,),
-        ).fetchall() != [(prior[1] if prior else None,)]:
-            raise PermissionError("prior digest drift")
-        if history[0] != (old, rid, target[1], action):
-            raise PermissionError("operation binding")
-        if state == "RECHECK_SMOKE_OR_ABORT":
-            # Never guess whether a write whose response was lost succeeded.
-            change("ABORT")
-            state = reconcile(promoter, op)
-        if state == "VERIFY_PRIOR_OR_QUARANTINE":
-            if route(consumer) != prior:
-                raise PermissionError("prior is no longer available")
-            return dict(operation=op, status="ABORTED", route=prior)
-        if state != "VERIFY_CONSUMER_OR_ROLL_BACK":
-            raise PermissionError("unknown state")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("step", choices=["install", "grants"])
+    parser.add_argument("--attempt", type=int, default=1)
+    args = parser.parse_args()
+    identity = os.environ["REVIEWED_SHA"]
+    checkout(identity)
+    op = "control-" + args.step + "-" + identity
+    if args.step == "install":
+        with reader_session("owner", op, dict(commit=identity), args.attempt) as (
+            run,
+            hold,
+        ):
+            hold.check()
+            print("Control migrated", install(run), run.cur.sfqid)
     else:
-        if route(consumer) != prior:
-            raise PermissionError("prior mismatch")
-        try:
-            change(action)
-            if route(consumer) is not None:
-                raise PermissionError("serving during transition")
-            before = evidence()
-            if eligible() != target:
-                raise PermissionError("changed before commit")
-            smoke(validator, op, target[1], before)
-            change("COMMIT")
-        except Exception:
-            state = reconcile(promoter, op)
-            if state == "RECHECK_SMOKE_OR_ABORT":
-                change("ABORT")
-                if (
-                    reconcile(promoter, op) != "VERIFY_PRIOR_OR_QUARANTINE"
-                    or route(consumer) != prior
-                ):
-                    raise PermissionError("abort requires investigation")
-            if state != "VERIFY_CONSUMER_OR_ROLL_BACK":
-                raise
-    try:
-        verify()
-        after = evidence()
-        verify()
-    except Exception:
-        # Quarantine only the failed digest. Never automatically restore a withdrawn prior graph.
-        owner.sql(
-            "insert into "
-            + PLANE
-            + "CURRENT_REVOCATIONS(object_hash,effective_at,reason) select %s,current_timestamp(),%s",
-            params=(target[1], "post-commit verification failed " + op),
-        )
-        if route(consumer) is not None:
-            raise PermissionError("verify emergency disablement")
-        raise
-    return dict(operation=op, status="VERIFIED", route=target, proof=digest(after))
+        with (
+            lease(op, "validation", binding=identity, attempt=args.attempt) as hold,
+            session() as admin,
+        ):
+            admin.deadline = hold.deadline
+            if admin.sql("select current_account()").fetchone() != (
+                os.environ["OILGAS_LOCATOR"],
+            ):
+                raise PermissionError("wrong administrative account")
+            receipts = []
+            for statement in (*control_grants(), *serving_grants()):
+                hold.check()
+                admin.sql(statement)
+                receipts.append(admin.cur.sfqid)
+            print("Scoped grants", digest(receipts))
+
+
+if __name__ == "__main__":
+    main()

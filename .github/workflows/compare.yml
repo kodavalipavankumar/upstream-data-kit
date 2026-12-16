@@ -1,4 +1,5 @@
 name: Isolated SQL and dbt comparison
+run-name: compare ${{ inputs.release_id }} ${{ inputs.sha }}
 on:
   workflow_dispatch:
     inputs:
@@ -16,7 +17,7 @@ permissions: {}
 concurrency: oilgas-compare
 jobs:
   comparison:
-    if: github.ref == 'refs/heads/lab-compare' && github.sha == inputs.sha && github.event.repository.private
+    if: github.ref == 'refs/heads/lab-compare' && github.sha == inputs.sha && github.event.repository.private && vars.OILGAS_DEV_ALLOWED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -26,6 +27,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
@@ -38,3 +40,6 @@ jobs:
           SNOWFLAKE_ACCOUNT: ${{ secrets.LAB_ACCOUNT }}
           RELEASE_ID: ${{ inputs.release_id }}
           EXPECTED_SHA: ${{ inputs.sha }}
+          OILGAS_REVIEW_JSON: ${{ secrets.OILGAS_REVIEW_JSON }}
+          OILGAS_REVIEW_KEY: ${{ vars.OILGAS_REVIEW_KEY }}
+          OILGAS_REVIEW_DIGEST: ${{ vars.OILGAS_REVIEW_DIGEST }}

@@ -33,7 +33,11 @@ def custom(target, name, tool):
     if "expression" in tool:
         return f"create function {identifier}({signature}) returns float language sql as $$ {tool['expression']} $$;"
     query = JINJA.from_string(tool["query"]).render(
-        mart=target.schema("MART"), knowledge=target.schema("KNOWLEDGE"), ai=target.ai
+        mart=target.schema("MART"),
+        knowledge=target.schema("KNOWLEDGE"),
+        ai=target.ai,
+        database=target.db,
+        ai_schema=target.ai.split(".")[-1],
     )
     if (
         not query.lower().startswith("select ")

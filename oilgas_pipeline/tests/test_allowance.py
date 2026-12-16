@@ -352,3 +352,188 @@ class AllowanceTest(unittest.TestCase):
         forged["payload"]["usage_usd"] = str(Decimal("1"))
         with self.assertRaises(PermissionError):
             settle(forged)
+
+    def test_advisory_readiness_needs_shared_headroom(self):
+        self.assertTrue(a.ready(SHA, ("agent", "agent")))
+        self.assertFalse(a.ready(SHA, ("missing",)))
+        self.assertFalse(a.ready(SHA, ("agent", "agent", "agent")))
+        self.assertFalse(a.ready("a" * 40, ("agent",)))
+        self.write(remaining=159)
+        self.assertFalse(a.ready(SHA, ("agent", "agent")))
+        self.assertTrue(a.ready(SHA, ("agent",)))
+        self.assertEqual(a.status()["remaining_milli"], 500)
+        with a.lease("single", "agent", binding=SHA):
+            self.assertFalse(a.ready(SHA, ("agent",)))
+        self.assertFalse(a.ready(SHA, ("agent",)))
+
+    def test_uncertain_closed_only_after_proved_drain(self):
+        run = a.digest(["test", "readback"])
+        with patch.dict(os.environ, OILGAS_LIFECYCLE_RUN=run):
+            self.assertEqual(a.operation_status(run), {})
+            with (
+                self.assertRaises(TimeoutError),
+                a.lease("observe", "agent", binding=SHA) as first,
+            ):
+                raise TimeoutError
+            self.now += timedelta(minutes=2)
+            self.assertEqual(a.operation_status(run), {first.id: "uncertain"})
+            self.assertEqual(a.operation_attempts(run), {"observe": (1, "uncertain")})
+            self.assertEqual(a.status()["active"], 1)
+            with self.assertRaises(PermissionError):
+                a.reserve("observe", "agent", binding=SHA, attempt=2)
+            receipt = dict(
+                kind="completion-v1",
+                account=a.account(),
+                lifecycle=run,
+                operation="observe",
+                feature="agent",
+                binding=SHA,
+                attempt=1,
+                id=first.id,
+                drained=True,
+                finished=self.now.isoformat(),
+                result="failure",
+                observed_at=self.now.isoformat(),
+                history_query=query(51),
+                evidence=a.digest(["proof"]),
+                policy=a.status()["policy"],
+            )
+            for changes in (
+                dict(drained=False),
+                dict(lifecycle=a.digest("wrong")),
+                dict(policy=a.digest("wrong")),
+            ):
+                with self.assertRaises(PermissionError):
+                    a.complete(self.sign(dict(receipt, **changes)))
+            self.assertEqual(a.complete(self.sign(receipt)), first.id)
+            self.assertEqual(a.complete(self.sign(receipt)), first.id)
+            self.assertEqual(a.status()["remaining_milli"], 420)
+            with a.lease("observe", "agent", binding=SHA, attempt=2):
+                pass
+            self.assertEqual(a.operation_attempts(run), {"observe": (2, "closed")})
+
+    def test_stage_retry_can_reach_new_substep_but_never_repeat_dispatch(self):
+        self.write(remaining=500)
+        run = a.digest("pipeline")
+        with patch.dict(os.environ, OILGAS_LIFECYCLE_RUN=run):
+            with self.assertRaises(PermissionError):
+                a.reserve("check", "agent", binding=SHA, attempt=2)
+            with a.lease("check", "agent", binding=SHA):
+                with self.assertRaises(PermissionError):
+                    a.reserve("deploy", "agent", binding=SHA, attempt=2)
+            with a.lease("check", "agent", binding=SHA, attempt=2):
+                pass
+            with a.lease("deploy", "agent", binding=SHA, attempt=2):
+                pass
+            with self.assertRaises(PermissionError):
+                a.reserve("deploy", "agent", binding=SHA, attempt=2)
+            with self.assertRaises(PermissionError):
+                a.reserve("check", "agent", binding=SHA, attempt=3)
+            with a.lease("deploy", "agent", binding=SHA, attempt=3):
+                pass
+            self.assertEqual(a.operation_attempts(run)["deploy"], (3, "closed"))
+            self.assertEqual(a.operation_status(a.digest("other")), {})
+
+    def test_hosted_requires_authenticated_job_closeout(self):
+        kw = dict(
+            workflow="sync.yml",
+            job="sync",
+            ref="refs/heads/main",
+            owner_id=12,
+            repo_id=13,
+            run_number=5,
+        )
+        a.issue("sync", "agent", binding=SHA, **kw)
+        self.now += timedelta(minutes=3)
+        self.assertEqual(a.status()["expired_pending"], 1)
+        self.assertEqual(a.status()["active"], 1)
+        job = a._dispatch(**kw)
+        ident = a.digest([a.account(), a.digest(["sync", job]), 1])
+        receipt = dict(
+            kind="completion-v1",
+            account=a.account(),
+            operation="sync",
+            feature="agent",
+            dispatch=job,
+            binding=SHA,
+            attempt=1,
+            id=ident,
+            drained=True,
+            finished=self.now.isoformat(),
+            result="success",
+            observed_at=self.now.isoformat(),
+            history_query=query(99),
+            evidence=a.digest(["job"]),
+            policy=a.status()["policy"],
+            run_id=10,
+            run_attempt=1,
+        )
+        for change in (
+            dict(run_attempt=2),
+            dict(dispatch=dict(job, run_number="6")),
+            dict(history_query=None),
+        ):
+            with self.assertRaises((PermissionError, TypeError)):
+                a.complete(self.sign(dict(receipt, **change)))
+        a.complete(self.sign(receipt))
+        self.assertEqual(a.status()["active"], 0)
+        self.assertEqual(a.status()["remaining_milli"], 420)
+
+    def test_portal_budget_replay_needs_all_original_holds(self):
+        cfg = json.loads(self.config.read_bytes())["payload"]
+        cfg["features"]["portal"] = dict(cfg["features"]["agent"])
+        self.config.write_text(json.dumps(self.sign(cfg)))
+        cid = "f" * 32
+        with a.lease("portal_" + cid, "portal", binding=SHA) as portal:
+            with a.lease(
+                a.digest([cid, "request", "agent"]), "agent", binding=SHA
+            ) as agent:
+                record = dict(
+                    trace=dict(
+                        started=self.now.isoformat(),
+                        completed=self.now.isoformat(),
+                        status="OK",
+                        correlation=cid,
+                        reservations=[portal.id, agent.id],
+                    ),
+                    event=dict(
+                        result=dict(
+                            receipts=dict(
+                                one=dict(request="request", type="tool", submitted=True)
+                            )
+                        )
+                    ),
+                )
+                with self.assertRaises(PermissionError):
+                    a.observed_leases({"case": record}, SHA)
+        self.assertEqual(len(a.observed_leases({"case": record}, SHA)), 64)
+        with self.assertRaises(PermissionError):
+            a.observed_leases({"case": record, "reused": record}, SHA)
+        record["event"]["result"]["receipts"]["one"]["request"] = "other"
+        with self.assertRaises(PermissionError):
+            a.observed_leases({"case": record}, SHA)
+
+    def test_denied_portal_lease_has_no_inference_calls(self):
+        cfg = json.loads(self.config.read_bytes())["payload"]
+        cfg["features"]["portal"] = dict(cfg["features"]["agent"])
+        self.config.write_text(json.dumps(self.sign(cfg)))
+        cid = "e" * 32
+        with (
+            self.assertRaises(PermissionError),
+            a.lease("portal_" + cid, "portal", binding=SHA) as portal,
+        ):
+            raise PermissionError("denied")
+        trace = dict(
+            started=self.now.isoformat(),
+            completed=self.now.isoformat(),
+            status="DENIED",
+            decision="DENIED",
+            calls=0,
+            correlation=cid,
+            reservations=[portal.id],
+        )
+        event = dict(trace=trace, event=dict(result=None))
+        self.assertEqual(len(a.observed_leases({"case": event}, SHA)), 64)
+        trace["calls"] = 1
+        with self.assertRaises(PermissionError):
+            a.observed_leases({"case": event}, SHA)

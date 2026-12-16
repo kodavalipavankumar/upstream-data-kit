@@ -2,27 +2,46 @@
 
 ## Current application and release path
 
-The following diagram describes the source contract for future signed candidates. The existing R0007 and R0008 deployments predate it. A live release requires independent evidence for every step.
+This diagram describes the code for new releases. The retained experimental graphs predate it. A local run can exercise the application with doubles at external boundaries. Production acceptance requires independently observed calls and release readback.
 
-~~~text
-Reviewed commit -> Native Git SHA -> DEV dbt, policy, comparisons
-               -> PROD staging -> sealed inputs -> dbt -> encrypted delivery
-               -> grant transfer -> owner proposal <-> validator observation
-               -> sealed graph -> isolated evaluation + blind supplement
-               -> protected journal -> pending smoke -> active route -> consumer smoke
-                    ^                                         |
-                    +--- prior eligible graph or quarantine --+
+```mermaid
+flowchart LR
+  A[Reviewed commit] --> B[Native Git sync]
+  B --> C[DEV delivery and matched trials]
+  C --> D[Scoped PROD build and encrypted handoff]
+  D --> E[Transfer ownership]
+  E --> F[Independent inventory and seal]
+  F --> G[Validation broker]
+  G --> H[Primary and blind replay]
+  H --> I[Independent attestation]
+  I --> J[Prepare and validation smoke]
+  J --> K[Canary commit and smoke]
+  K --> L[Provisional active smoke]
+  L --> M[Verify and reconcile grants]
+  K -->|failure| Q[Quarantine and revoke]
+  L -->|failure| Q
+  M -->|eligible installed target| J
+```
 
-Caller OAuth -> per-request Snowflake role -> secure route and entitlements
-             -> signed inventory + actual grants -> encrypted conversation CAS
-             -> constrained intent -> DIRECT / KNOWLEDGE / MULTI / MIXED
-             -> versioned native calls -> observed SQL and approved citations
-             -> reconciled typed table or chart -> renewed access -> JSON
-~~~
+```mermaid
+flowchart TD
+  A[Caller JWT] --> B[Owner delegation and signed live state]
+  B --> C[Service OAuth and secure lane selection]
+  C --> D[Bound encrypted session]
+  D --> E[Constrained intent and typed dependencies]
+  E --> F[Native agents, Analyst, Search, tools or MCP]
+  F --> G[Corroborated SQL, tool events and citations]
+  G --> H[Typed synthesis and renewed authorization]
+  H --> I[Scoped JSON response]
+  G --> V[Private encrypted capture]
+  V --> W[Independent history, truth and usage replay]
+```
 
-The service handles authenticated context, dependency ordering and deterministic validation. Snowflake supplies the bounded planner call, native specialist inference, Analyst and Search. A direct specialist trace counts only for that path. The pinned native master identifies the graph and remains available in controlled native comparisons. Its presence cannot establish that a specialist ran. An unobserved route, SQL child, document support or model version is a verification failure. The planner never receives authority to decide permissions. The target schema, tool set, semantic route, units, grain, filters and accepted edges come from signed capabilities. Unavailable evidence is reported as incomplete. Partial outputs cannot qualify as a complete answer.
+The broker enforces a single reviewed cohort. No end-user database credential crosses the HTTP boundary. Negative-test personas receive a denial before inference. Separate direct-role SQL and REST probes exercise the native boundary. A changed JWT, revocation, stale privilege snapshot, inventory mismatch, session conflict or budget failure stops release of the result. Signed short-lived observations come from separate grant and inventory workers. Direct native access by end users is outside this contract and must fail the isolation probe.
 
-The service does not share a result cache. SQLite uses immediate transactions on a protected local disk shared by workers on one host. A keyed scope digest includes the effective account, tenant, principal, role, release, signed inventory, policy, model, version map and scopes. AES-GCM protects the retained typed context and binds it to revision, handle and caller. Store separate encrypted captures by correlation ID in protected validation storage. Delete stale contexts, authorize every turn and discard output on revocation. No multi-host SQLite or automatic cross-account replication is assumed.
+The application owns authentication, typed dependency ordering, bounded execution, chart and table validation and deterministic synthesis. Snowflake supplies the planner call and native specialist execution. A pinned native master, a direct specialist and an explicit dependency graph are distinct paths. Authorize only views bound by the sealed specialist registry. Verify all 18 semantic views independently of that narrower assignment. A successful parent alone supplies no evidence about a child. Confirm each claimed route, actual SQL, typed numerical population and source page against independent references. Preserve ambiguous and partial outcomes. The external MCP companion binds its own deployment and tools to the same release.
+
+The service has no shared result cache. SQLite serializes conversation changes on a protected local disk shared by one host. Scope includes delegated subject, service identity, tenant, seal, runtime, policy and grants. AES-GCM protects context and separate event captures. A lost response requires reconciliation before retry. The versioned control plane, retained builds, allowance ledger, schedules and recovery actions are documented in the [release runbook](../runbooks/RELEASE_WORKERS.md). The [API contract](../../ai/control_plane/api.yaml) defines the public boundary.
 
 ## Change boundaries
 

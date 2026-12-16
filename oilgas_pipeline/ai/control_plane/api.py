@@ -65,7 +65,10 @@ async def parse(scope, receive):
     key = header(scope, b"idempotency-key")
     if (
         type(body) is not dict
-        or body.keys() not in ({"question"}, {"question", "conversation", "revision"})
+        or body.keys() - {"resource"}
+        not in ({"question"}, {"question", "conversation", "revision"})
+        or body.get("resource", "investigation")
+        not in ("investigation", "mcp", "structured", "documents")
         or not isinstance(body["question"], str)
         or not body["question"].strip()
         or len(body["question"].encode()) > 4000

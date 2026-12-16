@@ -78,6 +78,7 @@ validation.jsonl
 !/oilgas_pipeline/mcp_worker/README.md
 !/oilgas_pipeline/docs/architecture/SYSTEM_ARCHITECTURE.md
 !/oilgas_pipeline/docs/runbooks/OPERATIONS.md
+!/oilgas_pipeline/docs/runbooks/RELEASE_WORKERS.md
 /*.txt
 /download_kit/CHECKSUMS.sha256
 /oilgas_pipeline/docs/implementation/*

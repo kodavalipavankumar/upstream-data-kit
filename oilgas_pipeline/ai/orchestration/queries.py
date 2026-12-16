@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from datetime import date, datetime
 
-from ai.orchestration.capabilities import tokens
+from ai.orchestration.attestation import prove
 from ai.orchestration.intent import MAX_ROWS, typed, constraints
 from ai.release.snapshot import digest
 
@@ -30,9 +30,7 @@ class Query:
             or len(statement) > 30000
         ):
             raise ValueError("missing statement")
-        parsed = tokens(statement.strip().removesuffix(";"))
-        if not any(parsed == tokens(candidate) for candidate in self.semantic):
-            raise ValueError("unapproved statement")
+        return [label.upper() for label in prove(statement, self)]
 
 
 def _group(g, d, physical):
@@ -143,7 +141,6 @@ def compile_query(task, v):
             + f" from semantic_view({v['name']}{clause}{cond}))"
             + group_by
             + suffix,
-            *semantic,
         )
         source = " from (select distinct " + ", ".join(inner) + source
     sql = "select " + ", ".join(projection) + source
@@ -217,7 +214,8 @@ def _display(value):
 
 def corroborate(run, task, v, query, statement, receipt):
     if (
-        statement["fields"] != [x.upper() for x in query.columns]
+        statement["fields"]
+        != statement.get("attested_aliases", [x.upper() for x in query.columns])
         or statement["view"] != v["name"]
     ):
         raise ValueError("projection drift")
@@ -232,7 +230,7 @@ def corroborate(run, task, v, query, statement, receipt):
             statement["result_scan"],
             receipt["query"],
         )
-        or [d[0].upper() for d in ref.description] != statement["fields"]
+        or [d[0].upper() for d in ref.description] != [x.upper() for x in query.columns]
     ):
         raise ValueError("unverified reference")
     receipt.update(
@@ -253,6 +251,17 @@ def corroborate(run, task, v, query, statement, receipt):
     if task["operation"] == "rate":
         units.append(units[-2] + "/" + units[-1])
         cols.append("rate")
+        receipt["derivations"] = [
+            dict(
+                operation="rate",
+                field="rate",
+                unit=units[-1],
+                numerator=cols[-3],
+                denominator=cols[-2],
+                precision=38,
+                source_rows=digest([[_display(x) for x in row] for row in rows]),
+            )
+        ]
         with localcontext() as ctx:
             ctx.prec = 38
             rows = [

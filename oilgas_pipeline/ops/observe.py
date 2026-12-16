@@ -27,12 +27,18 @@ def telemetry(event, *, principal=None, key=None, role=None):
     def identifier(v):
         if v is None:
             return None
-        if not re.fullmatch(r"[A-Za-z0-9_.$:/-]{1,180}", str(v)):
+        if not re.fullmatch(r"[A-Za-z0-9_.$:/+-]{1,180}", str(v)):
             raise ValueError("invalid trace identifier")
         return str(v)
 
     def fields(source, names):
-        return {k: identifier(source[k]) for k in names.split() if k in source}
+        return {
+            k: identifier(str(source[k]).replace(" ", "T"))
+            if k in ("started_at", "finished_at") and source[k]
+            else identifier(source[k])
+            for k in names.split()
+            if k in source
+        }
 
     def count(n):
         if type(n) is not int or n < 0:
@@ -54,7 +60,7 @@ def telemetry(event, *, principal=None, key=None, role=None):
         trace,
         "trace_id correlation engine binding path release seal model harness "
         "status evidence receipt control serving environment agent version config "
-        "decision semantic_view intent input_class output_class started_at",
+        "decision semantic_view intent input_class output_class started_at finished_at account",
     )
     result.update(
         request=request,
@@ -67,25 +73,125 @@ def telemetry(event, *, principal=None, key=None, role=None):
     for key in ("calls", "retries", "errors", "fanout"):
         if key in trace:
             result[key] = count(trace[key])
+    for key in ("sql_result_cache", "application_cache", "discovery_cache"):
+        if key in trace:
+            if trace[key] not in ("hit", "miss", "disabled", None):
+                raise ValueError("unknown cache classification")
+            result[key] = trace[key]
+    if trace.get("input"):
+        if not re.fullmatch("[0-9a-f]{64}", trace["input"]):
+            raise ValueError("unhashed input")
+        result["input_digest"] = trace["input"]
     receipts = (event.get("result") or {}).get("receipts", trace.get("receipts", {}))
-    for row in receipts.values() if isinstance(receipts, dict) else receipts:
+    result["auxiliary"] = [identifier(q) for q in trace.get("authorization", [])]
+    for short, label in (("started", "started_at"), ("completed", "finished_at")):
+        if short in trace:
+            result[label] = identifier(trace[short])
+
+    def project(row, *, shared=None):
+        original = row
+        if shared is not None:
+            row = {
+                **{
+                    k: shared[k]
+                    for k in (
+                        "account",
+                        "environment",
+                        "query_tag",
+                        "principal",
+                        "release",
+                        "role",
+                        "request",
+                    )
+                    if k in shared
+                },
+                **row,
+            }
         execution = fields(
             row,
             "request request_id query parent_request_id thread_id message_id "
-            "trace_id role environment release version model agent decision semantic_view",
+            "trace_id role environment release version model agent decision semantic_view "
+            "type provider_request provider_parent thread message resource reference "
+            "account started_at finished_at status",
         )
+        # The local request ID tracks the app execution. It is never a
+        # substitute for the Snowflake request ID, including when unavailable.
+        if "provider_request" in row:
+            execution["request_id"] = identifier(row["provider_request"])
+        if "provider_parent" in row:
+            execution["parent_request_id"] = identifier(row["provider_parent"])
+        for short in ("thread", "message"):
+            if short in execution:
+                execution[short + "_id"] = execution[short]
+        if "principal" in row:
+            if not re.fullmatch("[a-f0-9]{64}", row["principal"]):
+                raise ValueError("unredacted service identity")
+            execution["service_principal"] = row["principal"]
+        tag = row.get("query_tag") or trace.get("query_tag")
+        if tag:
+            from hashlib import sha256
+
+            if trace.get("query_tag") and trace["query_tag"] != tag:
+                raise ValueError("wrong session tag")
+            execution["tag_hash"] = sha256(tag.encode()).hexdigest()
+        execution["statements"] = [
+            fields(q, "query sql history result_scan rows view")
+            for q in row.get("queries", [])
+        ]
         execution["tools"] = []
         for tool in row.get("tools", []):
             if isinstance(tool, dict):
-                item = fields(tool, "name status kind child request_id")
-                item["queries"] = [identifier(q["id"]) for q in tool.get("queries", [])]
+                item = fields(tool, "id name status kind child request_id native_name")
+                item["queries"] = [
+                    identifier(q.get("id") or q.get("query"))
+                    if isinstance(q, dict)
+                    else identifier(q)
+                    for q in tool.get("queries", [])
+                ]
+                if not item["queries"] and item.get("name") == "system_execute_sql":
+                    item["queries"] = [q["query"] for q in execution["statements"]]
             else:
                 name, status, error = tool
                 item = dict(
                     name=identifier(name), status=identifier(status), error=bool(error)
                 )
             execution["tools"].append(item)
+        execution["receipt_digest"] = digest(original)
         result["executions"].append(execution)
+
+    for row in receipts.values() if isinstance(receipts, dict) else receipts:
+        if not row.get("submitted") and not row.get("query"):
+            if row.get("status") in {"BLOCKED", "AMBIGUOUS", "NO_DATA"} and not row.get(
+                "tools"
+            ):
+                continue
+        result["auxiliary"].extend(
+            identifier(q)
+            for name in ("source_queries", "originals")
+            for q in row.get(name, [])
+        )
+        result["auxiliary"].extend(
+            identifier(row[k])
+            for k in ("reference", "readback", "server_query")
+            if row.get(k)
+        )
+        result["auxiliary"].extend(
+            identifier(q[k])
+            for q in row.get("queries", [])
+            for k in ("history", "result_scan")
+            if q.get(k)
+        )
+        if row.get("router"):
+            if row["router"].get("thread_query"):
+                result["auxiliary"].append(identifier(row["router"]["thread_query"]))
+            project(row["router"], shared=row)
+        project(row)
+    result["link"] = digest([event.get("trace"), receipts])
+    agents = sorted({r["agent"] for r in result["executions"] if r.get("agent")})
+    if agents:
+        result.setdefault("agent", "+".join(agents))
+    if "intent" not in result and trace.get("path"):
+        result["intent"] = identifier(trace["path"])
     return result
 
 
@@ -118,7 +224,7 @@ def parse_agent(
     content = obj.get("content")
     if not isinstance(content, list) or not content or not request or not role:
         raise ValueError("incomplete trace")
-    tools = []
+    tools: list[dict] = []
     seen = set()
     waiting = {}
     queries = set()
@@ -165,6 +271,7 @@ def parse_agent(
         index, inputs = waiting.pop(key, (None, None))
         if (
             index is None
+            or inputs is None
             or tools[index]["name"] != name
             or part.get("status") != "success"
         ):

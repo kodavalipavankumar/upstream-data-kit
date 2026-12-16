@@ -23,12 +23,16 @@ The source ZIP command, `python make_zips.py codebase`, packages the checked Git
 
 The shared evaluation catalog omits protected questions. To replay protected evidence, point `OILGAS_VALIDATION_CATALOG` to the original full JSONL file outside the checkout. The loader checks its frozen digest. Historical audits in `oilgas_pipeline/docs/implementation` require the corresponding local plans, receipts and original source snapshots. They do not grant release approval.
 
+## Protected release checks
+
+From `oilgas_pipeline`, run `python -m ops.acceptance --output reports/dispatch` to generate the redacted static reachability report, frozen assignment files and machine-readable execution checklist. The [release worker guide](oilgas_pipeline/docs/runbooks/RELEASE_WORKERS.md) covers identity separation, deployment, recovery and rollback. The [OpenAPI contract](oilgas_pipeline/ai/control_plane/api.yaml) describes caller authentication and response fields. Use `python -m ops.lifecycle promote --check` only with the protected worker's approved campaign. It checks the next step without advancing the release.
+
 ## Runtime entry points
 
 Run commands from `oilgas_pipeline`. `python -m ops.portal --help` describes the authenticated service. `python -m ops.allowance status` reads the independently signed funding policy and the shared reservation journal. `python -m ops.lifecycle promote --check` reports the next independently authorized step. All three require protected configuration for operation. No secret, production grant, source document or protected case file is distributed with this repository.
 
 ## Replacement releases
 
-R0007 and R0008 are isolated experimental candidates. The public-data inputs, seven reviewed revisions, eleven bindings, 18 semantic views and native skills travel with each graph. R0001 and R0002 remain ineligible. The protected route stays closed pending independent evaluation.
+R0007 and R0008 are isolated experimental candidates. The public-data inputs, seven reviewed revisions, eleven bindings, 18 semantic views and native skills travel with each graph. R0001 through R0008 remain ineligible for serving and rollback. The protected route stays closed pending independent evaluation.
 
 See the [architecture](oilgas_pipeline/docs/architecture/SYSTEM_ARCHITECTURE.md) and [operator guide](oilgas_pipeline/docs/runbooks/OPERATIONS.md). With the private receipts present, run `python docs/implementation/verify_replacements.py` from `oilgas_pipeline` to reproduce the delivered graphs from Git. This command makes no Snowflake writes. The private evidence and evaluation catalog are excluded from Git.

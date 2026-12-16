@@ -238,6 +238,10 @@ def _inspect(run, directory, dbt_path, hold, role):
     semantic = {v["name"]: v["ddl"] for v in views(t).values()}
     root = Path(directory) / "rendered"
     prepare(run)
+    from ops.custody import CONSUMER, VALIDATOR, permissions
+
+    broker_grants = permissions(graph, CONSUMER)
+    scopes: dict[str, list[str]]
     ddl, acl, models, pins, tables, queries, scopes = {}, {}, {}, {}, {}, {}, {}
     from ai.release.bronze import observe as observe_bronze
 
@@ -262,6 +266,15 @@ def _inspect(run, directory, dbt_path, hold, role):
             for user, priv, grant in acl[fqn]
         ):
             raise PermissionError("owner or writer drift " + name)
+        # Broker read rights exist only during activation. Their entire effective
+        # set is verified independently by custody, outside the immutable ACL.
+        for grantee, privilege, _ in acl[fqn]:
+            if grantee not in {OWNER, VALIDATOR, CONSUMER} or (
+                grantee == CONSUMER
+                and (privilege, TYPES[kind], name) not in broker_grants
+            ):
+                raise PermissionError("unapproved release reader")
+        acl[fqn] = [row for row in acl[fqn] if row[0] != CONSUMER]
         if fqn == sealed:
             continue
         if kind == "STAGE":
@@ -410,15 +423,22 @@ def reader_session(actor, op, manifest, attempt):
         "owner": OWNER,
         "validator": "OILGAS_VALIDATOR",
         "dev_author": "OILGAS_DEV_AUTHOR",
+        "dev_validator": "OILGAS_DEV_VALIDATOR",
+        "dev_ci": "OILGAS_DEV_CI",
     }[actor]
-    env = "DEV" if actor == "dev_author" else "PROD"
+    env = "DEV" if actor.startswith("dev_") else "PROD"
     if manifest.get("environment", env) != env:
         raise PermissionError("reader environment")
     connection = os.environ["OILGAS_" + actor.upper() + "_CONNECTION"]
     if not re.fullmatch("[a-zA-Z0-9_-]+", connection):
         raise PermissionError("reader identity")
     with (
-        lease(op, "validation", binding=manifest["commit"], attempt=attempt) as hold,
+        lease(
+            op,
+            "candidate" if actor == "dev_ci" else "validation",
+            binding=manifest["commit"],
+            attempt=attempt,
+        ) as hold,
         sf.connect(
             connection_name=connection,
             role=role,
@@ -449,6 +469,8 @@ def reader_session(actor, op, manifest, attempt):
             not user
             or actual != role
             or (actor == "validator") != (user == "OILGAS_VALIDATOR_SVC")
+            or actor in {"dev_validator", "dev_ci"}
+            and user != role + "_SVC"
         ):
             raise PermissionError("misbound authority")
         run.user = user

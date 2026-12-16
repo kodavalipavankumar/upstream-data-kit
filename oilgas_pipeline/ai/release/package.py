@@ -187,6 +187,25 @@ def graph(target, files, selected):
             node = target.ai + "." + Path(path).stem.upper()
             edges[node] = sorted(set(re.findall(r"OILGAS_\w+\.\w+\.\w+", body.upper())))
             edges[node] = [n for n in edges[node] if n != node]
+            metadata = target.db + ".INFORMATION_SCHEMA.SEMANTIC_METRICS"
+            if metadata in edges[node]:
+                # Metadata resolves to the sealed views themselves. INFORMATION_SCHEMA
+                # is caller filtered and is never granted, transferred or snapshotted.
+                from ai.ci.render import custom, read
+
+                code = "check_metric_coverage"
+                if (
+                    node != target.ai + "." + code.upper()
+                    or edges[node] != [metadata]
+                    or body.strip()
+                    != custom(target, code, read("tools/registry.yaml")[code]).strip()
+                    or "execute as caller" not in body.lower()
+                    or f"semantic_view_schema='{target.ai.split('.')[-1]}'" not in body
+                    or "semantic_view_name=upper(:view_name)" not in body
+                    or not selected
+                ):
+                    raise ValueError("unscoped semantic metadata")
+                edges[node] = sorted(v["name"] for v in selected.values())
     if target.ai + ".ORIGINALS" in {d for deps in edges.values() for d in deps}:
         edges[target.ai + ".ORIGINALS"] = []
     for names in edges.values():

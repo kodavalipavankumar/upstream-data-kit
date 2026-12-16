@@ -75,7 +75,85 @@ def _clause(stream):
 
 
 def _columns(stream):
-    return [_name(col) for (col,) in _clause(stream)]
+    keys = [_name(col) for (col,) in _clause(stream)]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate key column")
+    return keys
+
+
+def _labels(item):
+    names = []
+    comment = ""
+    if item and item[0] == "with":
+        _expect(item, "with", "synonyms")
+        if item and item[0] == "=":
+            item.popleft()
+        names = [_literal(s) for (s,) in _clause(item)]
+        if len(set(x.casefold() for x in names)) != len(names) or not all(
+            x.strip() for x in names
+        ):
+            raise ValueError("ambiguous synonyms")
+    if item and item[0] == "comment":
+        _expect(item, "comment", "=")
+        comment = _literal(item.popleft())
+    return names, comment
+
+
+def _expression(expression, tables):
+    """Allow aggregate/scalar expressions over declared physical aliases only."""
+    from sqlglot import exp, parse_one
+    from sqlglot.errors import SqlglotError
+
+    text = " ".join(expression).replace(" . ", ".")
+    try:
+        tree = parse_one("SELECT " + text, read="snowflake")
+    except (SqlglotError, RecursionError) as exc:
+        raise ValueError("invalid field expression") from exc
+    if (
+        not isinstance(tree, exp.Select)
+        or len(tree.expressions) != 1
+        or tree.args.get("from_")
+    ):
+        raise ValueError("invalid expression")
+    if any(v is not None and k != "expressions" for k, v in tree.args.items()):
+        raise ValueError("unapproved field clauses")
+    for node in tree.expressions[0].walk():
+        if isinstance(
+            node,
+            (exp.Query, exp.Window, exp.Alias, exp.Subquery, exp.Table, exp.Anonymous),
+        ):
+            raise ValueError("unsupported expression")
+        if isinstance(node, exp.Column) and (
+            node.table not in tables or node.db or node.catalog
+        ):
+            raise ValueError("unqualified physical field")
+        if isinstance(node, exp.Star) and not isinstance(node.parent, exp.Count):
+            raise ValueError("unbounded field")
+        if isinstance(node, exp.Func) and node.sql_name() not in {
+            "SUM",
+            "COUNT",
+            "MAX",
+            "MIN",
+            "AVG",
+            "MEDIAN",
+            "NULLIF",
+            "CAST",
+            "TRIM",
+            "CASE",
+            "IF",
+            "AND",
+            "OR",
+            "COALESCE",
+            "FLOOR",
+            "ROUND",
+            "UPPER",
+            "LOWER",
+            "ABS",
+            "TIMESTAMP_TRUNC",
+            "DATE_TRUNC",
+        }:
+            raise ValueError("unsupported scalar or aggregate")
+    return text
 
 
 def _insert(dest, name, value):
@@ -96,7 +174,7 @@ def _field(item, tables):
         named = True
     _expect(item, "as")
     expression = []
-    while item and item[0] != "with":
+    while item and item[0] not in ("with", "comment"):
         expression.append(item.popleft())
     if not expression or any(
         x in expression
@@ -111,16 +189,14 @@ def _field(item, tables):
             and expression[n - 2] == "."
         ):
             raise ValueError("foreign expression")
-    aliases = []
-    if item:
-        _expect(item, "with", "synonyms")
-        aliases = [_literal(s) for (s,) in _clause(item)]
+    aliases, comment = _labels(item)
     return (
         field,
         dict(
             ref=table + "." + field,
-            expression=" ".join(expression).replace(" . ", "."),
+            expression=_expression(expression, tables),
             aliases=aliases,
+            description=comment,
         ),
         named,
     )
@@ -140,12 +216,30 @@ def describe(source, policy):
         _expect(item, ".")
         obj = ".".join((database, schema, _name(item.popleft())))
         key = []
-        if item:
+        if item and item[0] == "primary":
             _expect(item, "primary", "key")
             key = _columns(item)
+        unique = []
+        while item and item[0] == "unique":
+            item.popleft()
+            cols = _columns(item)
+            if cols == key or cols in unique:
+                raise ValueError("repeated table key")
+            unique.append(cols)
+        aliases, comment = _labels(item)
         if item or obj.upper() not in source["depends"]:
             raise ValueError("unregistered physical table")
-        _insert(tables, alias, dict(name=obj.upper(), primary_key=key))
+        _insert(
+            tables,
+            alias,
+            dict(
+                name=obj.upper(),
+                primary_key=key,
+                unique=unique,
+                aliases=aliases,
+                description=comment,
+            ),
+        )
     root = next(iter(tables))
     if stream[0] == "relationships":
         stream.popleft()
@@ -160,7 +254,8 @@ def describe(source, policy):
                 item
                 or other == root
                 or len(local) != len(foreign)
-                or tables[other]["primary_key"] != foreign
+                or foreign
+                not in [tables[other]["primary_key"], *tables[other]["unique"]]
             ):
                 raise ValueError("unsafe join")
             _insert(joins, other, dict(name=name, local=local, foreign=foreign))
@@ -174,7 +269,7 @@ def describe(source, policy):
         _expect(stream, clause)
         for item in _clause(stream):
             field, data, named = _field(item, tables)
-            if item or (named and clause != "dimensions"):
+            if item or (named and clause not in ("dimensions", "facts")):
                 raise ValueError("field metadata")
             _insert(filters if named else fields[clause], field, data)
     _expect(stream, "comment", "=")
@@ -230,13 +325,15 @@ def describe(source, policy):
             ):
                 raise ValueError("distinct grain")
             metric["distinct_sum"] = rule
-    for kind in ("number", "date", "timestamp", "boolean"):
+    for kind in ("number", "date", "timestamp", "boolean", "text"):
         for k in policy.get(kind + "s", []):
             if k not in dims or "type" in dims[k]:
                 raise ValueError("dimension typing")
             dims[k]["type"] = kind
     for k, d in dims.items():
-        d.setdefault("type", "text")
+        # Preview newly proposed DDL without assuming a literal type. Building
+        # a signed release below rejects every unclassified dimension.
+        d.setdefault("type", "unclassified")
         if d["type"] in ("date", "timestamp"):
             d["grains"] = ["month", "quarter", "year"]
             if policy.get("minimum_grain") != "month":
@@ -282,7 +379,20 @@ def registry(target, *, source=ROOT):
     policy = yaml.safe_load(
         (base / "orchestration/semantics.yaml").read_text(encoding="utf8")
     )
-    extra = policy.get("bindings_by_release", {}).get(target.release, {})
+    extra = dict(policy.get("approved_bindings", {}))
+    override = policy.get("bindings_by_release", {}).get(target.release, {})
+    if extra.keys() & override.keys():
+        raise ValueError("ambiguous view assignment")
+    extra.update(override)
+    for name, tools in policy.get("approved_tools", {}).items():
+        if (
+            name not in agents
+            or name == "DATA_STEWARD_AGENT"
+            or not isinstance(tools, list)
+            or not tools
+        ):
+            raise PermissionError("unauthorized tool assignment")
+        agents[name]["tools"].extend(tools)
     bound = {k for a in agents.values() for k in a["views"]}
     for name, entry in extra.items():
         if (
@@ -305,6 +415,9 @@ def registry(target, *, source=ROOT):
 
 
 def build(target, *, source=ROOT):
+    from ai.orchestration.instruments import catalog_tools
+    from ai.mcp.contracts import TOOLS, schema
+
     base = Path(source) / "ai"
 
     def read(name):
@@ -315,6 +428,18 @@ def build(target, *, source=ROOT):
     if policy["version"] != 1 or policy["views"].keys() != data.keys() or not data:
         raise ValueError("semantic policy coverage")
     catalog = {k: describe(v, policy["views"][k]) for k, v in sorted(data.items())}
+    for v in catalog.values():
+        if any(d["type"] == "unclassified" for d in v["dimensions"].values()):
+            raise ValueError("unclassified dimension")
+        v["governance"] = policy["policy"]
+        for metric in v["metrics"].values():
+            metric["additivity"] = (
+                "distinct-grain"
+                if "distinct_sum" in metric
+                else "recompute"
+                if not metric["expression"].startswith("sum (") or metric["derived"]
+                else "sum"
+            )
     services = {
         k: dict(
             name=target.ai + "." + name,
@@ -323,14 +448,7 @@ def build(target, *, source=ROOT):
         )
         for k, (name, table, attrs) in read("search/service_registry.yaml").items()
     }
-    tools = {
-        k: {
-            field: v[field]
-            for field in ("description", "args", "datasets")
-            if field in v
-        }
-        for k, v in read("tools/registry.yaml").items()
-    }
+    tools = catalog_tools(target, read("tools/registry.yaml"))
     agents = {}
     for name, raw in registry(target, source=source).items():
         if (
@@ -343,6 +461,15 @@ def build(target, *, source=ROOT):
         agents[name] = {
             k: raw[k] for k in ("purpose", "views", "skills", "tools", "search")
         }
+        analytical = bool(
+            set(raw["views"]) - set(raw.get("extension", {}).get("views", []))
+        )
+        if analytical:
+            agents[name]["tools"] += ["resolve_well_id", "unit_convert"]
+        if analytical or name == "KNOWLEDGE_AGENT":
+            agents[name]["tools"] += ["resolve_approved_term"]
+        if len(set(agents[name]["tools"])) != len(agents[name]["tools"]):
+            raise ValueError("duplicate native binding")
     retrieval = read("knowledge/retrieval_policies.yaml")
     return dict(
         version=1,
@@ -352,6 +479,7 @@ def build(target, *, source=ROOT):
         agents=agents,
         services=services,
         tools=tools,
+        connectors={k: schema(k, v[0]) for k, v in TOOLS.items()},
         bounds={
             k: retrieval[k]
             for k in ("top_k", "max_context_bytes", "max_terms", "max_evidence_bytes")
@@ -372,6 +500,13 @@ def authorized(target, manifest):
     ):
         raise PermissionError("unsealed capability registry")
     scopes = set(manifest["scopes"])
+    if (
+        manifest.get("role") == "OILGAS_STRUCTURED_ONLY"
+        and scopes - {"structured"}
+        or manifest.get("role") == "OILGAS_DOCS_ONLY"
+        and scopes - {"operations", "completions", "knowledge"}
+    ):
+        raise PermissionError("persona scope")
     routes = {}
     for name, pin in sorted(manifest["versions"].items()):
         if name not in registry["agents"]:
@@ -390,6 +525,28 @@ def authorized(target, manifest):
                 routes[name + "." + resource] = dict(
                     agent=name, pin=pin, resource=resource, kind="citation"
                 )
+        for resource in agent["tools"]:
+            tool = registry["tools"][resource]
+            if tool.get("kind") in {"resolver", "knowledge"} and not manifest.get(
+                "ontology"
+            ):
+                continue
+            if tool.get("scope") in scopes:
+                routes[name + "." + resource] = dict(
+                    agent=name, pin=pin, resource=resource, kind="tool"
+                )
+    if "mcp" in scopes and manifest.get("external"):
+        from ai.mcp.contracts import TOOLS, schema
+
+        contracts = {k: schema(k, v[0]) for k, v in TOOLS.items()}
+        if registry.get("connectors") != contracts or manifest["external"][
+            "tools"
+        ] != digest(list(contracts.values())):
+            raise PermissionError("connector policy")
+        for key in contracts:
+            routes["EXTERNAL_TRAINING_AGENT." + key] = dict(
+                agent="EXTERNAL_TRAINING_AGENT", resource=key, kind="connector"
+            )
     if not routes:
         raise PermissionError("no enabled routes")
     return routes

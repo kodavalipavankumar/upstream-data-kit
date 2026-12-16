@@ -1,12 +1,17 @@
 """Independent signed observations and build identity for the trusted control plane."""
 
 from datetime import datetime, timezone
+import ast
+from functools import lru_cache
+from hashlib import sha256
+import os
+import tempfile
 from pathlib import Path
 import json
 import re
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from ai.release.snapshot import canonical, digest, sha
+from ai.release.snapshot import canonical, digest
 
 HEX = r"[0-9a-f]{64}"
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +45,25 @@ def read(path):
     return decode(path.read_bytes())
 
 
+def atomic(path, value):
+    """Create an immutable private receipt, making partial writes invisible."""
+    path = Path(path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            out.write(canonical(value))
+            out.flush()
+            os.fsync(out.fileno())
+        except BaseException:
+            out.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.link(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def signed(envelope, key, kind, audience, *, now=None):
     if (
         not isinstance(envelope, dict)
@@ -69,16 +93,44 @@ def signed(envelope, key, kind, audience, *, now=None):
     return body["payload"]
 
 
-def builds(root=ROOT):
-    """Build identities intentionally exclude private inputs and historical reports."""
+@lru_cache(maxsize=256)
+def _dependencies(rel, source):
+    modules: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            modules.update(n.name for n in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = ".".join(Path(rel).parts[: -node.level]) if node.level else ""
+            mod = ".".join(filter(None, (base, node.module)))
+            modules.update([mod, *(mod + "." + n.name for n in node.names)])
+    children = set()
+    for mod in modules:
+        parts = mod.split(".")
+        if parts[0] not in {"ai", "ops", "oilgas"} or "*" in parts:
+            continue
+        children.add(Path(*parts).with_suffix(".py"))
+        children.update(
+            Path(*parts[:i], "__init__.py") for i in range(1, len(parts) + 1)
+        )
+    return frozenset(children)
+
+
+def component_manifests(root=ROOT):
+    """Entrypoints plus local imports, pinned data and dependency locks per component."""
     result = {}
     groups = {
         "control": (
             "ai/control_plane/*.py",
             "ai/control_plane/*.sql",
-            "ops/*.sql",
+            "ops/serving.sql",
+            "ops/freshness.py",
+            "ops/isolation.py",
             "ops/custody.py",
             "ops/account.py",
+            "ops/lifecycle.py",
+            "ops/release_action.py",
+            "ops/delivery.py",
+            "ai/release/*.py",
         ),
         "harness": (
             "ai/evals/*.py",
@@ -89,6 +141,12 @@ def builds(root=ROOT):
             "ops/experiments.py",
             "ops/protected.py",
             "ops/validation.py",
+            "ops/qualification.py",
+            "ops/blind.py",
+            "ops/usage.py",
+            "ops/observe.py",
+            "ops/measure.py",
+            "ops/metering.py",
             "ai/control_plane/blind.py",
             "ai/control_plane/qualification.py",
         ),
@@ -100,7 +158,12 @@ def builds(root=ROOT):
             "ai/knowledge/*.py",
             "ai/ci/*.py",
             "ai/release/*.py",
-            "ops/*.py",
+            "ops/portal.py",
+            "ops/serving_worker.py",
+            "ai/control_plane/*.yaml",
+            "ops/allowance.py",
+            "ai/tools/*.yaml",
+            "ai/agents/*.yaml",
             "requirements.txt",
             "requirements.lock",
             "ai/orchestration/*.yaml",
@@ -113,19 +176,54 @@ def builds(root=ROOT):
             "ai/mcp/*.py",
         ),
     }
+    imports = {}
+    content = {}
+    base = root.resolve(strict=True)
+    checked = set()
+    modules = {
+        p.relative_to(root)
+        for group in ("ai", "ops", "oilgas")
+        for p in (root / group).rglob("*.py")
+    }
     for name, patterns in groups.items():
         files = {}
-        for pattern in patterns:
-            for path in root.glob(pattern):
-                if path.is_symlink() or not path.resolve().is_relative_to(
-                    root.resolve()
-                ):
+        todo = {
+            p
+            for pattern in (*patterns, "requirements.lock")
+            for p in root.glob(pattern)
+        }
+        while todo:
+            path = todo.pop()
+            rel = path.relative_to(root).as_posix()
+            if rel in files:
+                continue
+            if path not in content:
+                if path.parent not in checked:
+                    if path.parent.resolve(strict=True) != (base / rel).parent:
+                        raise ValueError("untrusted import directory")
+                    checked.add(path.parent)
+                if path.is_symlink():
                     raise ValueError("untrusted component")
-                files[path.relative_to(root).as_posix()] = sha(path)
+                content[path] = path.read_bytes()
+            source = content[path]
+            files[rel] = sha256(source).hexdigest()
+            if path.suffix != ".py":
+                continue
+            if path not in imports:
+                imports[path] = {
+                    root / child
+                    for child in _dependencies(rel, source)
+                    if child in modules
+                }
+            todo.update(imports[path])
         if not files:
             raise ValueError("missing component")
-        result[name] = digest(files)
+        result[name] = files
     return result
+
+
+def builds(root=ROOT):
+    return {name: digest(files) for name, files in component_manifests(root).items()}
 
 
 def runtime(graph, expected):
@@ -189,7 +287,7 @@ class AttestedReader:
         self.validator = validator_key
         self.account = account
 
-    def load(self, seal):
+    def load(self, seal, *, installed=ROOT):
         if not re.fullmatch(HEX, seal):
             raise ValueError("release hash")
         folder = (self.directory / seal).resolve(strict=True)
@@ -214,9 +312,11 @@ class AttestedReader:
             or digest(owner["candidate"]["inputs"]) != graph["inputs"]
             or owner["candidate"]["config"] != graph["config"]
             or owner["candidate"]["commit"] != graph["commit"]
+            or cfg["build_commit"] != graph["commit"]
         ):
             raise PermissionError("candidate substitution")
-        if any(cfg[k] != v for k, v in builds().items()):
+        components = builds() if installed == ROOT else builds(installed)
+        if any(cfg[k] != v for k, v in components.items()):
             raise PermissionError("component drift")
         for k in ("capabilities", "ontology", "policy", "external"):
             if digest(owner[k]) != cfg[k]:

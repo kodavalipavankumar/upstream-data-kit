@@ -61,6 +61,21 @@ def handoff(graph, builder, owner):
 
     before = scope(builder)
     secured = scope(owner)
+    if not historical:
+        # A separate release-bound connector is read back by ai.mcp.native.
+        companion = f"OILGAS_GOLD_PROD.EXTERNAL_{rid}"
+        secured = {
+            g
+            for g in secured
+            if g[1]
+            not in {
+                companion,
+                *(
+                    companion + "." + k
+                    for k in ("TRAINING_MCP", "EXTERNAL_TRAINING_AGENT", "SPEC")
+                ),
+            }
+        }
     stage = f"OILGAS_GOLD_PROD.OPS.SEALED_{rid}"
     work = f"OILGAS_GOLD_PROD.OPS.WORK_{rid}"
     if ("STAGE", stage, "OWNERSHIP") not in secured or before & secured & {
@@ -242,7 +257,11 @@ def permissions(graph, role):
 
 def _held(admin, role):
     return {
-        (r["privilege"], TYPES.get(r["granted_on"], r["granted_on"]), r["name"])
+        (
+            r["privilege"],
+            TYPES.get(r["granted_on"], r["granted_on"].replace("_", " ")),
+            r["name"],
+        )
         for r in admin.rows("show grants to role " + role + " include hierarchy")
     }
 
@@ -274,8 +293,18 @@ def _audit(admin, graph, roles):
     for role in sorted(READERS | {BUILDER, "PUBLIC"}):
         allowed = permissions(graph, role) if role in READERS else set()
         held = _held(admin, role)
+        if role in {VALIDATOR, CONSUMER}:
+            from ai.mcp.native import grants as external
+
+            external_allowed = external(Target("PROD", rid), role)
+        else:
+            external_allowed = set()
         for grant in held:
-            if re.search("_" + rid + r"(?:$|[.])", grant[2]) and grant not in allowed:
+            if (
+                re.search("_" + rid + r"(?:$|[.])", grant[2])
+                and grant not in allowed
+                and grant not in external_allowed
+            ):
                 raise PermissionError("unexpected or inherited release access")
             if (
                 role in READERS
@@ -297,6 +326,18 @@ def authorize(admin, graph, roles, journal, *, directory, dbt_path, check=False)
     if rebuilt != graph:
         raise PermissionError("untrusted grants")
     missing = _audit(admin, graph, roles)
+    if not check and CONSUMER in roles:
+        from ai.control_plane.evidence import PLANE
+        from ops.protected import inventory
+
+        pending = admin.sql(
+            "select digest from "
+            + PLANE
+            + "ACTIVE_RELEASE where environment='PROD' and release_id=%s and pending_op is not null",
+            params=(graph["release"],),
+        ).fetchall()
+        if len(pending) != 1 or inventory(pending[0][0])[0]["graph"] != graph:
+            raise PermissionError("broker requires pending sealed cutover")
     if not check:
         for role, grants in missing.items():
             for sql in statements(grants, role):
@@ -317,6 +358,141 @@ def statements(grants, role):
         yield f"GRANT {priv} ON {kind} {name} TO ROLE {role}"
 
 
+def surplus(rows, keep):
+    """Only direct grants in the managed release namespace, never object deletion."""
+    wanted = set()
+    allowed = set(TYPES.values()) | {"SCHEMA", "EXTERNAL MCP SERVER", "INTEGRATION"}
+    for row in rows:
+        name = row["name"]
+        if not name or not re.match(
+            "OILGAS_(?:(?:GOLD|SILVER)_PROD[.]|TRAINING_PROD_)", name
+        ):
+            continue
+        match = re.fullmatch(
+            r"(?:OILGAS_(?:GOLD|SILVER)_PROD\.(?:[A-Z0-9_]+_|OPS\.SEALED_)|OILGAS_TRAINING_PROD_)(R\d{4,10})(?:\.[A-Z0-9_]+"
+            + SIGNATURE
+            + r")?",
+            name,
+        )
+        kind = TYPES.get(row["granted_on"], row["granted_on"].replace("_", " "))
+        if not match:
+            if re.search(r"_R\d+", name):
+                raise PermissionError("unexpected release name")
+            continue
+        if match[1] == keep:
+            continue
+        if (
+            kind not in allowed
+            or row["privilege"] not in {"MONITOR", "USAGE", "READ", "SELECT"}
+            or row["grantee_name"] != CONSUMER
+            or str(row["grant_option"]).lower() != "false"
+        ):
+            raise PermissionError("unsafe release grant")
+        wanted.add((row["privilege"], kind, name))
+    return sorted(wanted, key=lambda g: (g[1] == "SCHEMA", g))
+
+
+def reconcile(admin, graph, journal):
+    if admin.role != "ACCOUNTADMIN":
+        raise PermissionError("managed grant authority")
+    from ai.control_plane.evidence import PLANE
+    from ops.protected import inventory
+
+    def pinned():
+        rows = admin.sql(
+            "select a.release_id,a.digest from "
+            + PLANE
+            + "ACTIVE_RELEASE a join "
+            + PLANE
+            + "ELIGIBLE_RELEASE e on e.release_id=a.release_id and e.digest=a.digest "
+            "where a.environment='PROD' and a.pending_op is null and a.verify_op is null"
+        ).fetchall()
+        if len(rows) != 1 or rows[0][0] != graph["release"]:
+            raise PermissionError("unstable route")
+        return rows[0][1]
+
+    seal = pinned()
+    if inventory(seal)[0]["graph"] != graph:
+        raise PermissionError("unrelated inventory")
+
+    def remaining():
+        return surplus(admin.rows("show grants to role " + CONSUMER), graph["release"])
+
+    revoked = []
+    for priv, kind, name in remaining():
+        if pinned() != seal:
+            raise PermissionError("route changed while removing superseded access")
+        sql = f"REVOKE {priv} ON {kind} {name} FROM ROLE {CONSUMER}"
+        admin.sql(sql)
+        journal(sql, admin.cur.sfqid)
+        revoked.append(admin.cur.sfqid)
+    if (
+        remaining()
+        or pinned() != seal
+        or any(_audit(admin, graph, {CONSUMER}).values())
+    ):
+        raise PermissionError("broker entitlement drift")
+    return digest([seal, revoked])
+
+
+def withdraw(admin, graph, journal):
+    """Idempotently remove a revoked candidate's dynamic rights. Never drop its objects."""
+    from ai.control_plane.evidence import PLANE
+    from ai.mcp.native import grants
+
+    if admin.role != "ACCOUNTADMIN":
+        raise PermissionError("managed grant authority")
+    rid = graph["release"]
+    future(Target("PROD", rid))
+    authorized = permissions(graph, CONSUMER) | grants(Target("PROD", rid), CONSUMER)
+
+    def ensure_revoked():
+        rows = admin.sql(
+            "select distinct m.digest from "
+            + PLANE
+            + "SEALED_RELEASE_MANIFEST m join "
+            + PLANE
+            + "CURRENT_REVOCATIONS r on r.object_hash=m.digest where m.release_id=%s and "
+            "m.definition:graph::varchar=%s and r.effective_at<=current_timestamp() "
+            "and not exists(select 1 from "
+            + PLANE
+            + "ELIGIBLE_RELEASE e where e.release_id=m.release_id)",
+            params=(rid, digest(graph)),
+        ).fetchall()
+        if len(rows) != 1 or not re.fullmatch(r"[a-f0-9]{64}", rows[0][0]):
+            raise PermissionError("no revoked graph")
+        return rows[0][0]
+
+    def remaining():
+        rows = admin.rows("show grants to role " + CONSUMER)
+        found = surplus(
+            [r for r in rows if re.search("_" + rid + r"(?:[.]|$)", r["name"] or "")],
+            None,
+        )
+        if set(found) - authorized:
+            raise PermissionError("unexpected access")
+        return found
+
+    seal = ensure_revoked()
+    ids = []
+    for priv, kind, name in remaining():
+        if ensure_revoked() != seal:
+            raise PermissionError("revocation changed")
+        sql = f"REVOKE {priv} ON {kind} {name} FROM ROLE {CONSUMER}"
+        admin.sql(sql)
+        journal(sql, admin.cur.sfqid)
+        ids.append(admin.cur.sfqid)
+    if (
+        remaining()
+        or ensure_revoked() != seal
+        or any(
+            re.search("_" + rid + r"(?:[.]|$)", g[2]) for g in _held(admin, CONSUMER)
+        )
+    ):
+        raise PermissionError("revocation incomplete")
+    return digest([seal, ids])
+
+
 def main():
     from ai.release.verify import verify
     from ops.session import session, OUT
@@ -325,7 +501,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("directory", type=Path)
     p.add_argument("dbt", type=Path)
-    p.add_argument("action", choices=["plan", "transfer", "authorize", "check"])
+    p.add_argument(
+        "action",
+        choices=["plan", "transfer", "authorize", "check", "reconcile", "withdraw"],
+    )
     p.add_argument("--role", action="append", choices=sorted(READERS))
     p.add_argument("--attempt", type=int, default=1)
     p.add_argument("--restored", action="store_true")
@@ -360,7 +539,15 @@ def main():
                 log.write(json.dumps(event) + "\n")
 
         paths = dict(directory=args.directory, dbt_path=args.dbt)
-        if args.action == "transfer":
+        if args.action in {"reconcile", "withdraw"} or (
+            args.action == "authorize" and CONSUMER in roles
+        ):
+            admin.sql("use warehouse OILGAS_PROD_QUERY_WH")
+        if args.action == "withdraw":
+            proof = withdraw(admin, graph, journal)
+        elif args.action == "reconcile":
+            proof = reconcile(admin, graph, journal)
+        elif args.action == "transfer":
             proof = transfer(admin, graph, delivery, journal, **paths)
         else:
             proof = authorize(

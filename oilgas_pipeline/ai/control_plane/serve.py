@@ -1,6 +1,6 @@
 """One serving boundary for ordinary callers and isolated validation."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import monotonic
 import re
 
@@ -11,7 +11,7 @@ from ai.control_plane.trust import runtime
 from ai.orchestration.investigation import Investigation
 from ai.release.snapshot import digest
 
-SCOPES = {"structured", "operations", "completions", "knowledge"}
+SCOPES = {"structured", "operations", "completions", "knowledge", "mcp"}
 PUBLIC = {
     "agent",
     "view",
@@ -38,11 +38,21 @@ class Access:
     policy: str
     pinned: tuple
     lane: str
+    authorization_query: str = field(default="", compare=False)
 
 
-def resolve_access(run, lane):
+def resolve_access(run, lane, operation=""):
     if lane == "active":
         pinned = route(run)
+    elif lane == "canary" and operation:
+        _owner(run, "PROD_CONSUMER")
+        rows = run.sql(
+            "select release_id,digest,endpoint from "
+            + PLANE
+            + "CANARY_ROUTE where operation_id=%s",
+            params=(operation,),
+        ).fetchall()
+        pinned = rows[0] if len(rows) == 1 else None
     elif lane == "validation":
         _owner(run, "VALIDATOR")
         rows = run.sql(
@@ -53,7 +63,8 @@ def resolve_access(run, lane):
         raise PermissionError("unknown lane")
     if (
         not pinned
-        or pinned[0] in ("R0001", "R0002")
+        or not re.fullmatch(r"R[0-9]{4,10}", pinned[0])
+        or int(pinned[0][1:]) < 9
         or not re.fullmatch("[a-f0-9]{64}", pinned[1])
     ):
         raise PermissionError("no qualified route")
@@ -66,7 +77,7 @@ def resolve_access(run, lane):
         "select tenant_id,scope_name,policy_hash from "
         + PLANE
         + "CALLER_ENTITLEMENTS where release_digest=%s and lane=%s",
-        params=(pinned[1], lane),
+        params=(pinned[1], "active" if lane == "canary" else lane),
     ).fetchall()
     if (
         not rights
@@ -87,6 +98,7 @@ def resolve_access(run, lane):
         policy,
         tuple(pinned),
         lane,
+        run.cur.sfqid,
     )
 
 
@@ -163,6 +175,7 @@ def present(result, cfg):
             "status",
             "missing",
             "answer",
+            "claims",
             "clarification",
             "conclusions",
             "columns",
@@ -176,8 +189,52 @@ def present(result, cfg):
     )
 
 
+def serving_manifest(identity, owner, observed, delegate):
+    rid, seal, _ = identity.pinned
+    t = Target("PROD", rid)
+    graph, config = owner["graph"], owner["expected"]["runtime"]
+    versions = {k: v["version"] for k, v in observed["versions"].items()}
+    return dict(
+        namespace=t.ai,
+        release=rid,
+        principal=identity.principal,
+        role=identity.role,
+        seal=seal,
+        data=graph["config"]["source_snapshot"],
+        corpus=graph["corpus"],
+        versions=versions,
+        scopes=list(identity.scopes),
+        grants=digest(observed["grants"]),
+        candidate=owner["candidate"],
+        external=owner["external"],
+        delegate=delegate.subject if delegate else None,
+        delegated_policy=delegate.policy if delegate else None,
+        capabilities=owner["capabilities"],
+        capability_digest=config["capabilities"],
+        ontology=owner["ontology"],
+        review_digest=config["review"],
+        revoked=owner["policy"]["revoked"],
+        runtime=config,
+        tenant=identity.tenant,
+        account=identity.account,
+        lane=identity.lane,
+    )
+
+
 class Consumer:
-    def __init__(self, session, reader, threads, reserve, *, lane="active", audit=None):
+    def __init__(
+        self,
+        session,
+        reader,
+        threads,
+        reserve,
+        *,
+        lane="active",
+        audit=None,
+        delegate=None,
+        operation="",
+        attest=None,
+    ):
         self.session, self.reader, self.threads, self.reserve = (
             session,
             reader,
@@ -185,10 +242,11 @@ class Consumer:
             reserve,
         )
         self.lane, self.audit = lane, audit
+        self.delegate, self.operation, self.attest = delegate, operation, attest
 
     def current(self):
         with self.session() as run:
-            identity = resolve_access(run, self.lane)
+            identity = resolve_access(run, self.lane, self.operation)
         rid, seal, endpoint = identity.pinned
         owner, observed = self.reader.load(seal)
         graph, expected = owner["graph"], owner["expected"]
@@ -205,31 +263,12 @@ class Consumer:
         versions = {k: v["version"] for k, v in observed["versions"].items()}
         if endpoint != t.ai + ".MASTER_ORCHESTRATOR!" + versions["MASTER_ORCHESTRATOR"]:
             raise PermissionError("endpoint mismatch")
+        if self.attest is not None:
+            self.attest(identity, owner, observed)
         permitted = owner["policy"]["scopes"]
         if not set(identity.scopes) <= set(permitted):
             raise PermissionError("scope escalation")
-        manifest = dict(
-            namespace=t.ai,
-            release=rid,
-            principal=identity.principal,
-            role=identity.role,
-            seal=seal,
-            data=graph["config"]["source_snapshot"],
-            corpus=graph["corpus"],
-            versions=versions,
-            scopes=list(identity.scopes),
-            grants=digest(observed["grants"]),
-            candidate=owner["candidate"],
-            capabilities=owner["capabilities"],
-            capability_digest=config["capabilities"],
-            ontology=owner["ontology"],
-            review_digest=config["review"],
-            revoked=owner["policy"]["revoked"],
-            runtime=config,
-            tenant=identity.tenant,
-            account=identity.account,
-            lane=identity.lane,
-        )
+        manifest = serving_manifest(identity, owner, observed, self.delegate)
         return identity, manifest, graph["config"]["as_of"]
 
     def remove(self, conversation):
@@ -241,6 +280,7 @@ class Consumer:
         question,
         *,
         idempotency,
+        resource="investigation",
         conversation=None,
         revision=0,
         cancelled=lambda: False,
@@ -264,13 +304,42 @@ class Consumer:
             timeout=timeout,
         )
         try:
+            if self.delegate and not self.delegate.permits(resource):
+                trace = dict(
+                    id=t.request,
+                    binding=t.scope,
+                    release=m["release"],
+                    seal=m["seal"],
+                    model=cfg["model"],
+                    harness=cfg["harness"],
+                    control=cfg["control"],
+                    serving=cfg["serving"],
+                    status="DENIED",
+                    calls=0,
+                    path="POLICY",
+                    elapsed_ms=round((monotonic() - started) * 1000),
+                )
+                self.audit(
+                    trace,
+                    dict(
+                        status="DENIED",
+                        resource=resource,
+                        source="broker-policy",
+                        question=digest(question),
+                        policy=self.delegate.policy,
+                        action="ask",
+                        evidence={},
+                        citations=[],
+                    ),
+                )
+                raise PermissionError("resource denied")
 
             def authorized(run, scope):
                 return (
                     scope == m
                     and not cancelled()
                     and self.threads.active(t)
-                    and resolve_access(run, self.lane) == identity
+                    and resolve_access(run, self.lane, self.operation) == identity
                 )
 
             engine = Investigation(
@@ -298,7 +367,8 @@ class Consumer:
             result = await engine.ask(
                 question, as_of, context=context, timeout=remaining
             )
-            output = present(result, cfg)
+            timed_out = result.get("status") == "TIMEOUT"
+            output = {} if timed_out else present(result, cfg)
             if (
                 result.get("manifest") != digest(m)
                 or self.current() != (identity, m, as_of)
@@ -307,6 +377,8 @@ class Consumer:
                 raise PermissionError("authorization changed")
             trace = dict(
                 id=t.request,
+                conversation=t.handle,
+                revision=t.revision + 1,
                 engine=result["request"],
                 binding=t.scope,
                 path=result["path"],
@@ -324,6 +396,8 @@ class Consumer:
             )
             if self.audit is not None:
                 self.audit(trace, result)
+            if timed_out:
+                raise TimeoutError("native deadline")
             with self.session() as final:
                 if not authorized(final, m):
                     raise PermissionError("stale release")

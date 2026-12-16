@@ -1,4 +1,5 @@
--- Install in the protected, managed schema under OILGAS_RELEASE_OWNER.
+-- Historical V1 regression fixture only. Never install. Current installer
+-- runs ai/control_plane/install.sql and ops/serving.sql via ai.control_plane.deploy.
 -- Use only for registry-routed consumers. No caller receives direct table mutation.
 -- This script confers no grants. One signed-off harness hash per reviewed policy.
 ALTER TABLE OILGAS_OPS.CONTROL_PLANE.RELEASE_OPERATIONS ADD COLUMN REQUEST_DIGEST varchar;

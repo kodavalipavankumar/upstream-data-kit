@@ -1,10 +1,17 @@
 """Isolated validator. Replay the frozen primary matrix through the actual portal.
 
 No sample policy, credential or case file is accepted from the release package.
-This command never signs results or promotes. Failures persist for review.
+Only the isolated validator signs factual readbacks. No route changes. Failures persist for review.
 """
 
 import argparse
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from ai.control_plane.broker import Delegate, SERVICES, PERSONAS, policy, RESOURCES
+from ai.control_plane.inventory import _key, _sign, roots
+from ai.control_plane.serve import Access, serving_manifest
+from ai.evals.readback import adverse, independent, expected_ids
+from ai.evals.serving import score
 from collections import Counter
 import hmac
 import os
@@ -95,7 +102,7 @@ def post(port, token, request, identity):
             return response.status_code, receipt
 
 
-def stage(root, job, case, prior, port, scope):
+def stage(root, job, case, prior, port, scope, actor=None):
     """Write ahead. A lost response requires reconciliation, never a silent rerun."""
     name = digest([scope, job])
     result = root / (name + ".receipt")
@@ -105,11 +112,15 @@ def stage(root, job, case, prior, port, scope):
         return saved
     key = uuid4().hex
     req = {"question": case["question"]}
+    if actor and actor["resource"] != "investigation":
+        req["resource"] = actor["resource"]
     if prior:
         req.update(conversation=prior["conversation"], revision=prior["revision"])
     token = (
         private(
-            "RESTRICTED_TOKEN_FILE"
+            "DOCS_TOKEN_FILE"
+            if actor and actor["persona"] == "documents"
+            else "RESTRICTED_TOKEN_FILE"
             if job["role"] == "restricted"
             else "CALLER_TOKEN_FILE"
         )
@@ -152,70 +163,170 @@ def stage(root, job, case, prior, port, scope):
     return saved
 
 
-def evaluate(saved, case, ref, cases, cfg, events, key, exceptions):
-    from ai.evals.serving import score, verify_exception
-
+def _capture(
+    scope, job, case, actor, root, prior, access, cfg, key, *, observed_event=None
+):
+    name = digest([scope, job])
+    saved = read(root / (name + ".receipt"))
+    start = read(root / (name + ".start"))
+    request = {"question": case["question"]}
+    if actor["resource"] != "investigation":
+        request["resource"] = actor["resource"]
+    if prior:
+        request.update(conversation=prior["conversation"], revision=prior["revision"])
     cid = saved["correlation"]
-    if saved["code"] != 200 or cid in exceptions:
-        exception = exceptions.get(cid)
-        if not exception:
-            return {"score": "NOT_EVALUATED"}, None, None
-        check(
-            exception["correlation"] == cid
-            and exception["http"] == saved["code"]
-            and exception["response"] == saved["reply"],
-            "unbound rejection",
-        )
-        return (
-            verify_exception(case, exception, dict(ref, request_id=cid), cases),
-            exception["request_id"],
-            exception,
-        )
-    event = event_at(events, cid, key)
-    result = event["result"]
+    if (key is None) == (observed_event is None):
+        raise PermissionError("exactly one authenticated event source required")
+    event = (
+        event_at(private("PRIVATE_STATE") / scope["lane"], cid, key)
+        if key is not None
+        else observed_event
+    )
     trace = event["trace"]
+    lane = scope["lane"]
     check(
-        (
-            trace["correlation"],
-            trace["seal"],
-            trace["id"],
-            trace["engine"],
-            trace["harness"],
-            trace["control"],
-            trace["serving"],
-            event["role"],
-        )
-        == (
-            cid,
-            ref["manifest"],
-            saved["request"],
-            result["request"],
-            ref["harness"],
-            cfg["control"],
-            cfg["serving"],
-            ref["role"],
-        )
-        and trace["evidence"] == saved["output"] == digest(present(result, cfg))
-        and trace["receipt"] == digest(result["receipts"])
+        saved["scope"] == scope
+        and saved["job"] == name == start["job"]
+        and start["input"] == digest(request) == trace["input"]
+        and trace["idempotency"] == digest(start["key"])
+        and all(trace[k] == cfg[k] for k in ("model", "serving", "control", "harness"))
+        and trace["lane"] == lane
+        and trace["seal"] == scope["seal"]
+        and trace["release"] == scope["release"]
+        and trace["correlation"] == cid
+        and trace["operation"] == (scope["operation"] if lane == "canary" else "")
+        and trace["query_tag"] == "OILGAS_API_" + cid
         and trace["reservations"]
-        and trace["status"] == result["status"],
+        and trace["environment"] == "PROD"
+        and trace["account"] == access["account"]
+        and event["role"] == access["role"]
+        and event["principal"] == digest(access["principal"])
+        and event["delegate"] == access["delegate"]
+        and event["tenant"] == access["tenant"]
+        and event["policy"] == access["delegated_policy"]
+        and event["persona"] == actor["persona"]
+        and event["actor"] == PERSONAS.get(actor["persona"], access["role"])
+        and trace["authorization"]
+        and trace["status"] == event["result"]["status"],
         "detached evidence",
     )
-    return score(case, result, ref, cases), result["request"], trace
+    result = event["result"]
+    if saved["code"] == 200:
+        out = present(result, cfg)
+        check(
+            trace["engine"] == result["request"]
+            and trace["id"] == saved["request"]
+            and trace["receipt"] == digest(result["receipts"])
+            and trace["evidence"] == saved["output"] == digest(out)
+            and trace["conversation"] == saved["conversation"]
+            and trace["revision"] == saved["revision"]
+            and trace["revision"] == 1 + (prior["revision"] if prior else 0)
+            and (not prior or prior["conversation"] == trace["conversation"])
+            and saved["reply"]
+            == digest(
+                dict(
+                    out,
+                    release=scope["release"],
+                    conversation=trace["conversation"],
+                    revision=trace["revision"],
+                    request=trace["id"],
+                    correlation=cid,
+                )
+            ),
+            "public reply substitution",
+        )
+    else:
+        check(
+            saved["code"] in (403, 504)
+            and saved["reply"]
+            == digest(
+                dict(
+                    correlation=cid,
+                    error={403: "forbidden", 504: "timeout"}[saved["code"]],
+                )
+            ),
+            "unexpected error payload",
+        )
+    return saved, event
 
 
-def campaign(args, owner, item):
+def _actor(bindings, job, rules, lane):
+    k = job["case"]
+    a = bindings.get("actors", {}).get(k, bindings["roles"].get(job["role"]))
+    check(
+        a
+        and set(a) == {"subject", "tenant", "persona", "resource"}
+        and a["resource"] in RESOURCES
+        and (a["persona"] == "full") == (job["role"] == "consumer"),
+        "wrong actor",
+    )
+    grant = rules["subjects"][a["subject"]]
+    check(
+        lane in grant["lanes"]
+        and a["tenant"] == grant["tenant"]
+        and a["persona"] == grant["persona"]
+        and a["subject"] not in rules["revoked"],
+        "wrong delegation",
+    )
+    return a
+
+
+def _manifest(owner, observed, scope, rules, actor, account):
+    role = SERVICES[scope["lane"]]
+    target = Target("PROD", scope["release"])
+    endpoint = (
+        target.ai
+        + ".MASTER_ORCHESTRATOR!"
+        + observed["versions"]["MASTER_ORCHESTRATOR"]["version"]
+    )
+    identity = Access(
+        account,
+        role + "_SVC",
+        role,
+        actor["tenant"],
+        tuple(sorted(owner["policy"]["scopes"])),
+        digest(owner["policy"]),
+        (scope["release"], scope["seal"], endpoint),
+        scope["lane"],
+    )
+    delegate = Delegate(
+        actor["subject"],
+        actor["tenant"],
+        actor["persona"],
+        scope["lane"],
+        digest(rules),
+    )
+    return serving_manifest(identity, owner, observed, delegate)
+
+
+def _attested(path, kind):
+    doc = read(path)
+    return signed(
+        doc, os.environ["OILGAS_VALIDATOR_PUBLIC"], kind, os.environ["OILGAS_LOCATOR"]
+    ), datetime.fromisoformat(doc["body"]["issued"])
+
+
+def _sign_truth(path, kind, payload):
+    authorities = roots()
+    key = _key("validator", authorities)
+    limit = read(private("REFERENCE_LABELS"))["body"]["expires"]
+    put(path, _sign(key, kind, os.environ["OILGAS_LOCATOR"], limit, payload))
+
+
+def _run(args, owner, observed, item, *, offline=False):
     cases, suites = catalog()
     jobs = frozen(private("PRIMARY_MATRIX"), "primary")
     check(
         len(jobs) == len(cases) == 60
-        and all(c.get("question") for c in cases.values()),
-        "protected cases",
+        and all(c.get("question") for c in cases.values())
+        and {j["case"] for j in jobs} == set(cases),
+        "frozen membership",
     )
     if args.suite == "smoke":
         jobs = [j for j in jobs if j["case"] in suites["post_promote"]]
     check(
-        args.lane == "validation" or args.suite == "smoke", "only smoke on active route"
+        args.lane == "validation" or args.suite == "smoke",
+        "only isolated full evaluations",
     )
     scope = dict(
         seal=digest(item),
@@ -225,10 +336,29 @@ def campaign(args, owner, item):
         operation=args.operation,
     )
     root = private("CAMPAIGN_STATE") / digest(scope)
-    root.mkdir(exist_ok=True, mode=0o700)
+    check(not root.is_symlink(), "private campaign directory")
+    if not offline:
+        root.mkdir(exist_ok=True, mode=0o700)
+    account = os.environ["OILGAS_LOCATOR"]
+    rules = policy(
+        SimpleNamespace(
+            account=account,
+            owner=os.environ["OILGAS_OWNER_PUBLIC"],
+            validator=os.environ["OILGAS_VALIDATOR_PUBLIC"],
+        ),
+        scope["seal"],
+        args.lane,
+    )
+    binding, prepared = _attested(private("REFERENCE_LABELS"), "reference-labels")
+    check(
+        binding["scope"] == scope
+        and binding["catalog"] == digest(cases)
+        and binding["policy"] == digest(rules),
+        "unrelated labels",
+    )
+    actors = {j["case"]: _actor(binding, j, rules, args.lane) for j in jobs}
     cfg = item["runtime"]
-    records = {}
-    proofs = {}
+    records: dict = {}
     if args.action == "run":
         status()
         for job in jobs:
@@ -240,106 +370,268 @@ def campaign(args, owner, item):
                 records[job["prior"]] if job["prior"] else None,
                 args.port,
                 scope,
+                actors[k],
             )
-        print("Portal receipts recorded", len(records), "No scoring performed")
+        print("Captured", len(records), "No scoring performed")
         return
-    e = os.environ
-    bindings = signed(
-        read(private("REFERENCE_LABELS")),
-        e["OILGAS_VALIDATOR_PUBLIC"],
-        "reference-labels",
-        e["OILGAS_LOCATOR"],
-    )
-    check(
-        bindings["scope"] == scope and bindings["catalog"] == digest(cases),
-        "labels scope",
-    )
-    events = private("PRIVATE_STATE") / args.lane
     key = private("SESSION_KEY_FILE").read_bytes()
+    labels = binding["labels"]
     exceptions = {}
-    if "OILGAS_EXCEPTIONS" in e:
-        special = signed(
-            read(private("EXCEPTIONS")),
-            e["OILGAS_VALIDATOR_PUBLIC"],
-            "observed-exceptions",
-            e["OILGAS_LOCATOR"],
-        )
-        check(special["scope"] == scope, "exceptions scope")
-        exceptions = special["records"]
+    if "OILGAS_EXCEPTIONS" in os.environ and any(
+        cases[j["case"]]["status"] == "TIMEOUT" for j in jobs
+    ):
+        observed_errors, _ = _attested(private("EXCEPTIONS"), "observed-exceptions")
+        check(observed_errors["scope"] == scope, "wrong connector scope")
+        exceptions = observed_errors["records"]
     oracle = root / "truth.json"
-    if not oracle.exists():
-        with reader_session(
-            "validator", "oracle-" + digest(scope), owner["candidate"], args.attempt
-        ) as (run, hold):
+    target = Target("PROD", scope["release"])
+    from contextlib import ExitStack
+
+    stack = ExitStack()
+    run = hold = None
+
+    def reader():
+        nonlocal run, hold
+        if offline:
+            raise PermissionError("missing independent readback")
+        if run is None:
+            run, hold = stack.enter_context(
+                reader_session(
+                    "validator",
+                    "oracle-" + digest(scope),
+                    owner["candidate"],
+                    args.attempt,
+                )
+            )
+            run.sql("alter session set use_cached_result=false")
+        hold.check()
+        return run
+
+    counts: Counter[str] = Counter()
+    proofs: dict = {}
+    details: dict = {}
+    seen: set[str] = set()
+    with stack:
+        if not oracle.exists():
+            truth, queries = references(reader(), target)
+            if hold is None:
+                raise PermissionError("missing reference lease")
             hold.check()
-            truth, queries = references(run, Target("PROD", scope["release"]))
-            hold.check()
-            put(oracle, dict(scope=scope, truth=truth, queries=queries))
-    truth = read(oracle)
-    check(truth["scope"] == scope, "wrong reference")
-    counts = Counter()
-    for job in jobs:
-        k = job["case"]
-        name = digest([scope, job])
-        saved = read(root / (name + ".receipt"))
-        check(saved["scope"] == scope and saved["job"] == name, "cross-scope")
-        prior = proofs[job["prior"]]["request_id"] if job["prior"] else None
-        identity = bindings["roles"][job["role"]]
-        ref = dict(
-            manifest=scope["seal"],
-            release=item["release"],
-            data=item["source"],
-            corpus=item["corpus"],
-            versions=owner["expected"]["versions"],
-            model=cfg["model"],
-            harness=cfg["harness"],
-            lane=args.lane,
-            prior=prior,
-            truth=truth["truth"],
-            queries=truth["queries"],
-            role=identity["role"],
-            principal=identity["principal"],
-            labels=bindings["labels"].get(k, []),
+            _sign_truth(
+                oracle,
+                "portal-truth",
+                dict(scope=scope, truth=truth, queries=queries, catalog=digest(cases)),
+            )
+        facts, when = _attested(oracle, "portal-truth")
+        check(
+            facts["scope"] == scope
+            and facts["catalog"] == digest(cases)
+            and prepared <= when,
+            "oracle identity",
         )
-        verdict, request, trace = evaluate(
-            saved, cases[k], ref, cases, cfg, events, key, exceptions
-        )
-        counts[verdict["score"]] += 1
-        proofs[k] = dict(
-            case=k,
-            role=job["role"],
-            operation=args.operation,
-            lane=args.lane,
-            request_id=request,
-            prior=prior,
-            manifest=scope["seal"],
-            harness=cfg["harness"],
-            score=verdict["score"],
-            status=cases[k]["status"] if verdict["score"] == "PASS" else "UNVERIFIED",
-            evidence=digest([saved, verdict]),
-            observed=saved["reply"],
-            trace=digest(trace),
-            reference=digest(ref),
-            identity=digest(identity),
-        )
-    if args.suite == "smoke":
-        validate_smoke(args.operation, scope["seal"], proofs)
-    dest = root / ("scores-" + digest(proofs) + ".json")
-    if not dest.exists():
-        put(dest, proofs)
-    print("Scored", dict(counts), "private evidence", digest(proofs))
+        for job in jobs:
+            k = job["case"]
+            case = cases[k]
+            prior = job["prior"]
+            if prior and (prior not in records or prior not in proofs):
+                check(not offline, "missing prior capture")
+                counts["NOT_EVALUATED"] += 1
+                continue
+            actor = actors[k]
+            access = _manifest(owner, observed, scope, rules, actor, account)
+            try:
+                saved, event = _capture(
+                    scope,
+                    job,
+                    case,
+                    actor,
+                    root,
+                    records[prior] if prior else None,
+                    access,
+                    cfg,
+                    key,
+                )
+            except FileNotFoundError:
+                if offline:
+                    raise
+                counts["NOT_EVALUATED"] += 1
+                continue
+            records[k] = saved
+            trace = event["trace"]
+            cid = trace["correlation"]
+            start = datetime.fromisoformat(trace["started"])
+            end = datetime.fromisoformat(trace["completed"])
+            check(
+                prepared <= start <= end <= datetime.now(timezone.utc)
+                and (
+                    not prior
+                    or datetime.fromisoformat(details[prior]["trace"]["completed"])
+                    <= start
+                ),
+                "campaign chronology",
+            )
+            result = event["result"]
+            request = result.get("request", cid)
+            parent = proofs[prior]["request_id"] if prior else None
+            check(
+                identifier(request) and request not in seen and cid not in seen,
+                "response reuse",
+            )
+            seen.update((request, cid))
+            ref = dict(
+                manifest=scope["seal"],
+                release=item["release"],
+                data=item["source"],
+                corpus=item["corpus"],
+                versions=access["versions"],
+                model=cfg["model"],
+                harness=cfg["harness"],
+                lane=args.lane,
+                prior=parent,
+                truth=facts["truth"],
+                queries=facts["queries"],
+                role=access["role"],
+                principal=digest(access["principal"]),
+                labels=labels.get(k, []),
+                access=access,
+                resource=actor["resource"],
+                as_of=owner["graph"]["config"]["as_of"],
+            )
+            verdict = (
+                score(case, result, ref, cases)
+                if saved["code"] == 200
+                else adverse(case, saved, event, ref, exceptions.get(cid), cases)
+            )
+            lookup = root / (cid + ".observation")
+            verified = None
+            if verdict["score"] == "PASS":
+                if not lookup.exists():
+                    try:
+                        report = independent(
+                            reader(), event, access, ref["as_of"], hold
+                        )
+                        _sign_truth(
+                            lookup,
+                            "case-observation",
+                            dict(report, case=k, scope=scope, correlation=cid),
+                        )
+                    except (
+                        PermissionError,
+                        ValueError,
+                        KeyError,
+                        IndexError,
+                        TypeError,
+                    ):
+                        if offline:
+                            raise
+                        verdict = dict(
+                            score="NOT_EVALUATED", checks={"independent": False}
+                        )
+                if lookup.exists():
+                    verified, issued = _attested(lookup, "case-observation")
+                    check(
+                        verified["case"] == k
+                        and verified["correlation"] == cid
+                        and verified["scope"] == scope
+                        and verified["event"] == digest(event)
+                        and end <= issued
+                        and verified["ids"] == expected_ids(event)
+                        and set(verified["checks"]) == set(result["evidence"])
+                        and identifier(verified["query"])
+                        and not seen.intersection(
+                            {verified["query"], *verified["ids"]}
+                        ),
+                        "unbound or reused observation",
+                    )
+                    seen.update([verified["query"], *verified["ids"]])
+            counts[verdict["score"]] += 1
+            proofs[k] = dict(
+                case=k,
+                role=job["role"],
+                operation=args.operation,
+                lane=args.lane,
+                correlation=cid,
+                request_id=request,
+                prior=parent,
+                manifest=scope["seal"],
+                harness=cfg["harness"],
+                score=verdict["score"],
+                status=trace["status"],
+                evidence=digest([saved, verdict, verified]),
+                observed=saved["reply"],
+                trace=digest(trace),
+                reference=digest(ref),
+                identity=digest(actor),
+            )
+            details[k] = dict(
+                verdict=verdict,
+                trace=trace,
+                observed=saved["reply"],
+                status=trace["status"],
+                event=event,
+                labels=ref["labels"],
+            )
+    if not offline:
+        dest = root / ("scores-" + digest(proofs) + ".json")
+        if not dest.exists():
+            put(dest, proofs)
+        print("Scored", dict(counts), "private evidence", digest(proofs))
     check(
-        counts == {"PASS": len(jobs)}
-        and len({p["request_id"] for p in proofs.values()}) == len(jobs),
+        counts == {"PASS": len(jobs)} and len(proofs) == len(jobs),
         "incomplete qualification",
     )
+    return proofs, details
 
+
+def replay_primary(item, env=None):
+    """Reopen all 60 raw encrypted records. No live connection, signer or replay request."""
+    if env is not None:
+        check(
+            all(
+                env.get("OILGAS_" + k) == os.environ.get("OILGAS_" + k)
+                for k in (
+                    "LOCATOR",
+                    "OWNER_PUBLIC",
+                    "VALIDATOR_PUBLIC",
+                    "PRIMARY_MATRIX",
+                    "CAMPAIGN_STATE",
+                    "BROKER_POLICY",
+                    "REFERENCE_LABELS",
+                    "PRIVATE_STATE",
+                    "SESSION_KEY_FILE",
+                    "INVENTORIES",
+                )
+            ),
+            "different trust environment",
+        )
+    owner, observed, sealed = inventory(digest(item))
+    check(item == sealed, "unrelated primary inventory")
+    return _run(
+        SimpleNamespace(
+            lane="validation", suite="primary", operation="primary", action="score"
+        ),
+        owner,
+        observed,
+        item,
+        offline=True,
+    )
+
+
+def campaign(args, owner, observed, item):
+    outcome = _run(args, owner, observed, item)
+    if args.action == "run":
+        return
+    proofs, _ = outcome
+    if args.suite == "smoke":
+        validate_smoke(args.operation, digest(item), proofs)
     dest = private(
         "PRIMARY_PROOFS"
         if args.suite == "primary"
-        else "PRE_SMOKE"
-        if args.lane == "validation"
-        else "POST_SMOKE"
+        else {
+            "validation": "PRE_SMOKE",
+            "canary": "POST_SMOKE",
+            "active": "ACTIVE_SMOKE",
+        }[args.lane]
     )
     if not dest.exists():
         put(dest, proofs)
@@ -350,9 +642,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=["run", "score", "verify", "attest"])
     p.add_argument("seal")
-    p.add_argument("--port", type=int, default=8081)
+    p.add_argument("--port", type=int, default=None)
     p.add_argument("--suite", choices=["primary", "smoke"], default="primary")
-    p.add_argument("--lane", choices=["active", "validation"], default="validation")
+    p.add_argument(
+        "--lane", choices=["active", "canary", "validation"], default="validation"
+    )
     p.add_argument("--operation", default="primary")
     p.add_argument("--attempt", type=int, default=1)
     args = p.parse_args()
@@ -361,9 +655,11 @@ def main():
         and (args.suite != "primary" or args.operation == "primary"),
         "operation",
     )
+    if args.port is None:
+        args.port = {"active": 8080, "validation": 8081, "canary": 8082}[args.lane]
     owner, observed, item = inventory(args.seal)
     if args.action in {"run", "score"}:
-        return campaign(args, owner, item)
+        return campaign(args, owner, observed, item)
     proofs, bundle = read(private("PRIMARY_PROOFS")), read(private("QUALIFICATION"))
     policy = verify(item, proofs, bundle)
     if args.action == "attest":

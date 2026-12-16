@@ -98,8 +98,7 @@ def extract_sql(run, target, agent, response, *, allowed=None, attest=None, sinc
             raise ValueError("incomplete specialist SQL")
         if not re.fullmatch("[0-9a-f-]{36}", q):
             raise ValueError("query")
-        if attest:
-            attest(raw["sql"])
+        aliases = attest(raw["sql"]) if attest else None
         (row,) = run.sql(
             f"""select role_name,warehouse_name,execution_status,rows_written_to_result,sha2(query_text,256)
             from table({target.db}.information_schema.query_history_by_user(result_limit=>1000))
@@ -120,6 +119,8 @@ def extract_sql(run, target, agent, response, *, allowed=None, attest=None, sinc
         cols = [x["name"].upper() for x in meta["rowType"]]
         if (
             not cols
+            or aliases
+            and cols != aliases
             or len(set(cols)) != len(cols)
             or any(len(line) != len(cols) for line in table.get("data", []))
         ):
@@ -135,6 +136,11 @@ def extract_sql(run, target, agent, response, *, allowed=None, attest=None, sinc
                 result_scan=scan,
                 view=view,
                 fields=cols,
+                **(
+                    {"attested_aliases": aliases, "executed_sql": raw["sql"]}
+                    if aliases
+                    else {}
+                ),
                 rows=table.get("data", []),
             )
         )
@@ -175,6 +181,7 @@ class Investigation:
             authorize,
         )
         self.prefix, self.model = prefix, model
+        self.route_via_master = False
         self.receipts: dict[str, dict] = {}
         self.observed: dict[str, Evidence] = {}
         self.lock = Lock()
@@ -190,6 +197,8 @@ class Investigation:
             "OILGAS_DEV_VALIDATOR",
             "OILGAS_VALIDATOR",
             "OILGAS_PROD_CONSUMER",
+            "OILGAS_STRUCTURED_ONLY",
+            "OILGAS_DOCS_ONLY",
         } or role.startswith("OILGAS_DEV_") != (self.t.env == "DEV"):
             raise PermissionError("unauthorized role")
         if r.role != role or r.sql(

@@ -42,7 +42,7 @@ class SignedInventory(TestCase):
                     expires=self.end,
                 )
                 for lane, name in (
-                    ("active", "TEST_CALLER"),
+                    ("active", "OILGAS_PROD_CONSUMER_SVC"),
                     ("validation", "OILGAS_VALIDATOR_SVC"),
                 )
             ],
@@ -139,7 +139,7 @@ class SignedInventory(TestCase):
                 self.account,
                 self.roots,
             )
-        self.assertNotIn("TEST_CALLER", str(ready))
+        self.assertNotIn("OILGAS_PROD_CONSUMER_SVC", str(ready))
 
     def test_wrong_signer_and_proposal(self):
         for key, account, receipt in (
@@ -179,6 +179,8 @@ class SignedInventory(TestCase):
 
     def test_limited_caller_policy(self):
         for change in (
+            dict(principal="TEST_CALLER"),
+            dict(tenant="different"),
             dict(principal="OILGAS_VALIDATOR_SVC"),
             dict(expires="2099-01-01T00:00:00+00:00"),
             dict(scopes=["all"]),

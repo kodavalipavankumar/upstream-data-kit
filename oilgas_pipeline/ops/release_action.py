@@ -94,10 +94,14 @@ def promoter(plan, name, attempt):
 
 def proof(data, target, lane):
     _, account, plan, _, keys, folder = data
-    before = lane == "validation"
-    record = read(private("PRE_SMOKE" if before else "POST_SMOKE"))
+    file, stage_name = {
+        "validation": ("PRE_SMOKE", "validation-score"),
+        "canary": ("POST_SMOKE", "consumer-score"),
+        "active": ("ACTIVE_SMOKE", "active-score"),
+    }[lane]
+    record = read(private(file))
     stage = signed(
-        read(folder / ("validation-score.json" if before else "consumer-score.json")),
+        read(folder / (stage_name + ".json")),
         keys["validator"],
         "stage",
         account,
@@ -129,13 +133,25 @@ def apply(run, name, plan, target):
     pending_state = "RECHECK_SMOKE_OR_ABORT"
     committed = "VERIFY_CONSUMER_OR_ROLL_BACK"
     aborted = "VERIFY_PRIOR_OR_QUARANTINE"
-    if name == "confirm":
-        check(before == committed, "unexpected active route")
-        return before
+    exposed = "VERIFY_ACTIVE_OR_QUARANTINE"
+    if name == "recover":
+        if before == pending_state:
+            name = "abort"
+        elif before in {committed, exposed}:
+            name = "quarantine"
+        else:
+            return before
     phase, want, after = {
         "begin": ("ROLLBACK" if rollback else "PREPARE", "NOT_STARTED", pending_state),
         "commit": ("COMMIT", pending_state, committed),
         "abort": ("ABORT", pending_state, aborted),
+        "quarantine": (
+            "QUARANTINE",
+            exposed if before == exposed else committed,
+            "QUARANTINED",
+        ),
+        "confirm": ("CONFIRM", committed, exposed),
+        "verify": ("VERIFY", exposed, "VERIFIED"),
     }[name]
     if before != after:
         check(before == want, "competing action")
@@ -161,20 +177,35 @@ def main():
             "record",
             "commit",
             "confirm",
+            "verify",
+            "record-canary",
+            "record-active",
+            "recover",
             "reconcile",
             "abort",
             "revoke",
         ],
     )
-    parser.add_argument("mode", choices=["promote", "rollback"])
+    parser.add_argument("mode", choices=["promote", "rollback", "renew"])
     parser.add_argument("--attempt", type=int, default=1)
     args = parser.parse_args()
-    data = load(args.mode)
+    emergency = args.name in {"recover", "abort", "revoke", "reconcile"}
+    data = load(args.mode, recovery=emergency)
     plan = data[2]
-    next_step, link, target = pending(data)
+    next_step, link, target = pending(data, recovery=emergency)
     name = args.name
+    actor = (
+        "validator"
+        if name.startswith("record")
+        else "owner"
+        if name == "revoke"
+        else "promoter"
+    )
     check(
-        name == next_step or name in {"abort", "reconcile", "revoke"}, "unexpected step"
+        os.environ.get("OILGAS_ACTOR") == actor
+        and target
+        and (name == next_step or emergency),
+        "actor or unexpected step",
     )
     op = plan["operation"]
     if name == "revoke":
@@ -208,7 +239,7 @@ def main():
             )
             print("Quarantined", run.cur.sfqid)
         return
-    if name not in {"reconcile", "abort"}:
+    if not emergency:
         owner, observed, item = inventory(target)
         check(
             item["release"] == plan["release"]
@@ -216,32 +247,38 @@ def main():
             and digest(owner["candidate"]) == plan["evidence"]["artifact"],
             "deployment drift",
         )
-    if name == "record":
-        records = proof(data, target, "validation")
+    if name.startswith("record"):
+        lane = {
+            "record": "validation",
+            "record-canary": "canary",
+            "record-active": "active",
+        }[name]
+        records = proof(data, target, lane)
         with reader_session(
-            "validator", "smoke-" + op, owner["candidate"], args.attempt
+            "validator", "smoke-" + lane + "-" + op, owner["candidate"], args.attempt
         ) as (run, hold):
             hold.check()
             check(
                 run.sql(
-                    "select release_id,digest from " + PLANE + "VALIDATION_ROUTE"
+                    "select release_id,digest,operation_id from "
+                    + PLANE
+                    + "OBSERVED_ROUTES where lane=%s",
+                    params=(lane,),
                 ).fetchall()
-                == [(plan["release"], target)],
-                "wrong precommit slot",
+                == [(plan["release"], target, op if lane == "canary" else "")],
+                "wrong smoke route",
             )
-            smoke(run, op, target, records)
-            print("Validated", run.cur.sfqid, digest(records))
+            smoke(run, op, target, records, lane)
+            print("Validated", lane, run.cur.sfqid, digest(records))
         return
-    if name in {"commit", "confirm"}:
-        before = proof(data, target, "validation")
-        if name == "confirm":
-            after = proof(data, target, "active")
-            for field in ("request_id", "trace", "observed", "evidence"):
-                check(
-                    not {r[field] for r in before.values()}
-                    & {r[field] for r in after.values()},
-                    "reused evidence",
-                )
+    if name in {"commit", "confirm", "verify"}:
+        lanes = ["validation", "canary", "active"][
+            : {"commit": 1, "confirm": 2, "verify": 3}[name]
+        ]
+        proofs = [proof(data, target, lane) for lane in lanes]
+        for field in ("request_id", "trace", "observed", "evidence"):
+            ids = [r[field] for group in proofs for r in group.values()]
+            check(len(ids) == len(set(ids)), "reused evidence")
     with promoter(plan, name, args.attempt) as run:
         result = apply(run, name, plan, target)
         print(name, result, run.cur.sfqid, digest([op, target, link]))

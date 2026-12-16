@@ -62,6 +62,7 @@ FROM snowflake.account_usage.cortex_analyst_usage_history
 WHERE start_time >= $meter_start AND start_time < $meter_end ORDER BY 1;
 
 SELECT query_id, start_time, end_time, role_name, warehouse_name, SHA2(query_tag) AS tag_hash,
+       SHA2(TO_JSON(TO_VARIANT(user_name))) AS principal, SHA2(query_text) AS sql_hash,
        execution_status, total_elapsed_time, error_code
 FROM snowflake.account_usage.query_history
 WHERE start_time >= $meter_start AND start_time < $meter_end AND (startswith(role_name,'OILGAS_') OR startswith(query_tag,'OILGAS_'))

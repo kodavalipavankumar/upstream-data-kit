@@ -135,12 +135,25 @@ def custody(cur, directory, manifest):
         comment = (
             " COMMENT='receipt-v1:" + key.public_key().public_bytes_raw().hex() + "'"
         )
+    from ops.session import records
+
     cur.execute(
-        f"CREATE STAGE {destination} ENCRYPTION=(TYPE='SNOWFLAKE_SSE')" + comment
+        f"CREATE STAGE IF NOT EXISTS {destination} ENCRYPTION=(TYPE='SNOWFLAKE_SSE')"
+        + comment
     )
-    cur.execute(
-        f"COPY FILES INTO @{destination}/ FROM @{source}/ DETAILED_OUTPUT=TRUE"
-    ).fetchall()
+    stages = records(cur.execute(f"show stages in schema {target.db}.OPS"))
+    (stage,) = [x for x in stages if x["name"] == f"SEALED_{target.release}"]
+    if (
+        stage["owner"] != role
+        or target.env == "PROD"
+        and stage["comment"] != comment.split("'")[1]
+    ):
+        raise PermissionError("existing stage authority")
+    existing = cur.execute(f"list @{destination}/").fetchall()
+    if not existing:
+        cur.execute(
+            f"COPY FILES INTO @{destination}/ FROM @{source}/ DETAILED_OUTPUT=TRUE"
+        ).fetchall()
     copy_id = cur.sfqid
     for kind, hashes in (("source", "inputs"), ("rendered", "rendered")):
         readback(cur, f"@{destination}/{kind}", manifest[hashes])
@@ -176,7 +189,11 @@ def allow_stage_read(admin, directory, manifest, proof):
             for x in admin.rows("SHOW GRANTS ON STAGE " + stage)
         }
 
-    if rights() != {(owner, "OWNERSHIP")}:
+    granted_rights = rights()
+    if granted_rights not in (
+        {(owner, "OWNERSHIP")},
+        {(owner, "OWNERSHIP"), (reader, "READ")},
+    ):
         raise PermissionError("stage owner or grants")
     work = f"{target.db}.OPS.WORK_{target.release}"
     if not any(
@@ -184,7 +201,8 @@ def allow_stage_read(admin, directory, manifest, proof):
         for row in admin.rows("SHOW GRANTS ON STAGE " + work)
     ):
         raise PermissionError("builder custody ended")
-    admin.sql(f"GRANT READ ON STAGE {stage} TO ROLE {reader}")
+    if (reader, "READ") not in granted_rights:
+        admin.sql(f"GRANT READ ON STAGE {stage} TO ROLE {reader}")
     granted = admin.cur.sfqid
     if rights() != {(owner, "OWNERSHIP"), (reader, "READ")}:
         raise PermissionError("stage read verification")
@@ -256,8 +274,15 @@ def main():
             hold.check()
             if args.action == "prepare":
                 result = custody(run.cur, args.directory, manifest)
-                with proof.open("xb") as out:
-                    out.write(canonical(result))
+                from ai.control_plane.trust import atomic, read
+
+                if not proof.exists():
+                    atomic(proof, result)
+                else:
+                    saved = read(proof)
+                    if saved != dict(result, copy=saved["copy"]):
+                        raise PermissionError("archive receipt conflict")
+                    result = saved
             else:
                 result = dict(graph=fetch(run, t, manifest, args.directory, args.dbt))
     print(

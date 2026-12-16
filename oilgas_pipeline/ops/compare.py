@@ -54,16 +54,27 @@ def token():
 
 
 def main():
+    from ai.knowledge.authorization import future
+    from ai.release.package import package
+
     t = Target("DEV", os.environ["RELEASE_ID"])
-    if t.release == "R0001":
-        raise PermissionError("retired")
+    future(t)
+    reviewed = json.loads(os.environ["OILGAS_REVIEW_JSON"])["statement"]
+    _, manifest = package(
+        t,
+        reviewed["source"],
+        reviewed["as_of"],
+        commit=os.environ["GITHUB_SHA"],
+        corpus=reviewed["corpus"],
+        thin=False,
+    )
     with lease(
         "compare-" + t.release, "compare", binding=os.environ["GITHUB_SHA"]
     ) as hold:
-        _compare(t, hold)
+        _compare(t, hold, manifest)
 
 
-def _compare(t, hold):
+def _compare(t, hold, manifest):
     hold.check()
     account = os.environ["SNOWFLAKE_ACCOUNT"]
     docs = project(t)
@@ -141,9 +152,7 @@ def _compare(t, hold):
             env = {
                 k: v
                 for k, v in os.environ.items()
-                if not k.startswith(
-                    ("ACTIONS_", "GITHUB_", "SNOWFLAKE_", "OILGAS_ALLOWANCE_")
-                )
+                if not k.startswith(("ACTIONS_", "GITHUB_", "SNOWFLAKE_", "OILGAS_"))
             }
             hold.check()
             env.update(
@@ -193,7 +202,7 @@ def _compare(t, hold):
                 raise ValueError("different outputs")
         for path in ("SQLJOB", "DBTJOB"):
             hold.check()
-            install(c, t, path)
+            install(c, t, path, manifest=manifest, hold=hold)
 
 
 if __name__ == "__main__":

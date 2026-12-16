@@ -71,15 +71,16 @@ def _posted(proof):
 def apply_settlements(db, totals):
     """Check provenance and deduct only IDs the latest protected revision covers."""
     leases = {}
-    for key, reserved, category, amount, starts, ends, expiry in db.execute(
-        """select l.id, l.amount, r.category,r.amount,l.starts,l.ended,l.expires
+    for key, reserved, category, amount, starts, ends, state in db.execute(
+        """select l.id, l.amount, r.category,r.amount,l.starts,l.ended,l.state
            from spend_leases l left join reservations r on r.operation=l.id"""
     ):
         require(
             reserved == amount and amount > 0 and category in totals,
             "unmatched reservation",
         )
-        leases[key] = (category, amount, starts, ends or expiry)
+        if state in ("closed", "failed") and ends is not None:
+            leases[key] = (category, amount, starts, ends)
     matched = set()
     for day, observed, code, billed, blob in db.execute(
         """select day,observed,proof,billed,holds from spend_settlements s

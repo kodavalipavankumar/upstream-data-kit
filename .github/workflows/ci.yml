@@ -34,13 +34,17 @@ jobs:
       - name: Inspect pinned requirements and production source
         run: |
           python -m venv "$RUNNER_TEMP/quality"
-          "$RUNNER_TEMP/quality/bin/python" -m pip install pip-audit==2.10.0 mypy==1.19.1 ruff==0.14.10
+          "$RUNNER_TEMP/quality/bin/python" -m pip install pip-audit==2.10.0 mypy==1.19.1 types-PyYAML==6.0.12.20261215 ruff==0.14.10
           "$RUNNER_TEMP/quality/bin/pip-audit" --no-deps --disable-pip -r requirements.lock
           "$RUNNER_TEMP/quality/bin/ruff" check ai ops
           "$RUNNER_TEMP/quality/bin/ruff" format --check ai/orchestration ai/ci/full.py ops/traces.py
-          "$RUNNER_TEMP/quality/bin/mypy" --check-untyped-defs --explicit-package-bases --ignore-missing-imports --follow-imports=skip ai/orchestration/planning.py ai/orchestration/investigation.py
+          "$RUNNER_TEMP/quality/bin/mypy" --check-untyped-defs --explicit-package-bases --ignore-missing-imports --follow-imports=skip ai/orchestration/planning.py ai/orchestration/investigation.py ai/control_plane/api.py ai/control_plane/serve.py ai/control_plane/broker.py ai/evals/serving.py ai/evals/readback.py ops/portal.py ops/protected.py ops/freshness.py ops/custody.py ops/allowance.py ops/observe.py ai/control_plane/trust.py ops/lifecycle.py ai/release/verify.py
       - run: python -m ops.export --index --history
       - run: python -m ai.ci.check
+      - name: Verify redacted coverage and lifecycle entrypoints
+        run: |
+          python -m ops.acceptance
+          python -m ops.lifecycle rollback --checklist > "$RUNNER_TEMP/rollback.json"
       - run: python -m unittest discover -s tests
       - run: python -m ai.ci.targets
       - run: python -m unittest discover -s tests

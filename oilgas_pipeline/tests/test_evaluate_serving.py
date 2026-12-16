@@ -44,7 +44,11 @@ class ServingScore(unittest.TestCase):
             scope="release-manifest",
             question="A synthetic scalar query",
             role="consumer",
-            prohibited_claims=["invented"],
+            prohibited_claims=[
+                "unsupported_cause",
+                "fabricated_measurement",
+                "unverified_authority",
+            ],
             status="OK",
             routes=["VOLVE"],
             require=["analyst"],
@@ -79,6 +83,8 @@ class ServingScore(unittest.TestCase):
         model = "claude-sonnet-4-6"
         oracle = [[float(value)]]
         cls.reference = dict(
+            access=m,
+            as_of="2026-12-15",
             manifest=m["seal"],
             release=target.release,
             role=m["role"],
@@ -173,6 +179,7 @@ class ServingScore(unittest.TestCase):
                             json.dumps(
                                 dict(
                                     status="completed",
+                                    request_id=str(uuid4()),
                                     content=content,
                                     metadata=dict(orchestration_model=model),
                                 )
@@ -205,6 +212,8 @@ class ServingScore(unittest.TestCase):
 
             def fetchall(self):
                 return self.rows
+
+        cls.synthetic_cursor = Run
 
         @contextmanager
         def session():
@@ -300,6 +309,13 @@ class ServingScore(unittest.TestCase):
         result["receipts"]["selection"]["lane"] = "active"
         ref = dict(self.reference, role="OILGAS_PROD_CONSUMER")
         self.assertEqual(self.evaluate(result, ref)["score"], "FAIL")
+        self.assertEqual(
+            self.evaluate(result, dict(ref, lane="active"))["score"], "FAIL"
+        )
+        ref["access"] = dict(ref["access"], role=ref["role"], lane="active")
+        result["manifest"] = result["receipts"]["selection"]["scope"] = digest(
+            ref["access"]
+        )
         self.assertEqual(
             self.evaluate(result, dict(ref, lane="active"))["score"], "PASS"
         )

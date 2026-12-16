@@ -93,12 +93,36 @@ def comparison(t):
     if len(comparison_views(t)) > 2:
         yield f"GRANT USAGE ON SCHEMA {t.db}.OPS TO ROLE {role};"
         yield f"GRANT READ ON STAGE {t.db}.OPS.SEALED_{t.release} TO ROLE {role};"
+    if int(t.release[1:]) > 8:
+        for prefix in ("MANUAL", "SQL", "DBT"):
+            schema = f"{t.db}.{prefix}_{t.release}"
+            extras = {
+                "MANUAL": ", CREATE AGENT",
+                "SQL": "",
+                "DBT": ", CREATE DBT PROJECT",
+            }[prefix]
+            yield f"CREATE SCHEMA {schema} WITH MANAGED ACCESS;"
+            yield f"GRANT USAGE, CREATE SEMANTIC VIEW{extras} ON SCHEMA {schema} TO ROLE OILGAS_DEV_CI;"
+            if prefix != "SQL":
+                yield f"CREATE STAGE {schema}.ARTIFACTS ENCRYPTION=(TYPE='SNOWFLAKE_SSE');"
+                yield f"GRANT READ, WRITE ON STAGE {schema}.ARTIFACTS TO ROLE OILGAS_DEV_CI;"
     for name in ("SQLJOB", "DBTJOB"):
         schema = f"{t.db}.{name}_{t.release}"
         yield f"CREATE SCHEMA {schema} WITH MANAGED ACCESS;"
         yield f"GRANT USAGE, CREATE SEMANTIC VIEW, CREATE AGENT ON SCHEMA {schema} TO ROLE {role};"
         yield f"CREATE STAGE {schema}.ARTIFACTS ENCRYPTION=(TYPE='SNOWFLAKE_SSE');"
         yield f"GRANT READ, WRITE ON STAGE {schema}.ARTIFACTS TO ROLE {role};"
+
+
+def comparison_reader(t):
+    """Post-deploy only. The builder cannot grant validation to itself."""
+    from ai.control_plane.trust import read
+    from ops.lab import validator_grants
+    from ops.protected import private
+
+    manifest = read(private("COMPARISON_BUNDLE") / "candidate.json")
+    for privilege, kind, obj in validator_grants(t, manifest):
+        yield f"GRANT {privilege} ON {kind} {obj} TO ROLE OILGAS_DEV_VALIDATOR;"
 
 
 def control_grants():
@@ -112,15 +136,19 @@ def control_grants():
     for table in ("ACTIVE_RELEASE", "RELEASE_OPERATIONS"):
         yield f"GRANT SELECT ON TABLE {plane}.{table} TO ROLE OILGAS_PROD_PROMOTE;"
     yield f"GRANT SELECT ON TABLE {plane}.HARNESS_POLICY TO ROLE OILGAS_VALIDATOR;"
+    yield "GRANT MONITOR ON WAREHOUSE OILGAS_PROD_QUERY_WH TO ROLE OILGAS_VALIDATOR;"
+    for persona in ("STRUCTURED_ONLY", "DOCS_ONLY"):
+        yield f"GRANT USAGE ON WAREHOUSE OILGAS_PROD_QUERY_WH TO ROLE OILGAS_{persona};"
     for table in ("VALIDATION_ATTESTATION", "ROUTE_SMOKE"):
         yield f"GRANT INSERT ON TABLE {plane}.{table} TO ROLE OILGAS_VALIDATOR;"
-    yield f"GRANT SELECT ON VIEW {plane}.CONSUMER_ROUTE TO ROLE OILGAS_PROD_CONSUMER;"
+    for view in ("CONSUMER_ROUTE", "CANARY_ROUTE"):
+        yield f"GRANT SELECT ON VIEW {plane}.{view} TO ROLE OILGAS_PROD_CONSUMER;"
 
 
 def inference_grants():
     """The service needs Agents and AI_COMPLETE. Keep model access separate from control grants."""
     role = "OILGAS_PROD_CONSUMER"
-    for capability in ("CORTEX_AGENT_USER", "AI_FUNCTIONS_USER"):
+    for capability in ("CORTEX_AGENT_USER", "CORTEX_ANALYST_USER", "AI_FUNCTIONS_USER"):
         yield f"GRANT DATABASE ROLE SNOWFLAKE.{capability} TO ROLE {role};"
     yield f"GRANT USE AI FUNCTION AI_COMPLETE ON ACCOUNT TO ROLE {role};"
 
@@ -130,7 +158,8 @@ def serving_grants():
     plane = "OILGAS_OPS.CONTROL_PLANE"
     yield "GRANT USAGE ON WAREHOUSE OILGAS_PROD_QUERY_WH TO ROLE OILGAS_PROD_PROMOTE;"
     yield f"GRANT SELECT ON VIEW {plane}.VALIDATED_IDS TO ROLE OILGAS_VALIDATOR;"
-    yield f"REVOKE USAGE ON PROCEDURE {plane}.MOVE_ROUTE(VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR) FROM ROLE OILGAS_PROD_PROMOTE;"
+    for view in ("SMOKE_IDS", "OBSERVED_ROUTES"):
+        yield f"GRANT SELECT ON VIEW {plane}.{view} TO ROLE OILGAS_VALIDATOR;"
     yield f"GRANT USAGE ON PROCEDURE {plane}.MOVE_ROUTE_V2(VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR) TO ROLE OILGAS_PROD_PROMOTE;"
     for suffix in ("VALIDATOR", "PROD_CONSUMER"):
         yield f"GRANT SELECT ON VIEW {plane}.CALLER_ENTITLEMENTS TO ROLE OILGAS_{suffix};"
@@ -140,7 +169,16 @@ def serving_grants():
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument(
-        "phase", choices=["git", "candidate", "full", "compare", "identity", "control"]
+        "phase",
+        choices=[
+            "git",
+            "candidate",
+            "full",
+            "compare",
+            "compare-reader",
+            "identity",
+            "control",
+        ],
     )
     p.add_argument("env", choices=["DEV", "PROD"])
     p.add_argument("release")
@@ -156,6 +194,8 @@ if __name__ == "__main__":
     t = Target(a.env, a.release)
     if a.phase == "control":
         print(*control_grants(), *serving_grants(), *inference_grants(), sep="\n")
+    elif a.phase == "compare-reader":
+        print(*comparison_reader(t), sep="\n")
     elif a.phase == "identity":
         if (a.owner_id is not None) == a.legacy_subject:
             p.error(

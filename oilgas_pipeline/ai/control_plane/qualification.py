@@ -41,6 +41,9 @@ REQUIRED = {
     "comparison",
     "consumer_parity",
 }
+BLIND_RISKS = frozenset(
+    {"routing", "numerical", "documents", "bridge", "access", "session", "connector"}
+)
 
 
 def check(ok, kind):
@@ -114,22 +117,34 @@ def instant(s):
     return dt
 
 
-def supplement(commit, report, public, account, scope, used, case_hashes):
+def supplement(
+    commit, report, public, account, scope, used, case_hashes, *, live=False, after=None
+):
     """The custodian signs twice. The commitment predates execution and fixes truth."""
     fixed = signed(commit, public, "blind-freeze", account)
     proof = signed(report, public, "blind-result", account)
+    # Old commitments remain usable for the isolated historical replay only.
+    current = fixed.get("protocol") == "blind-v3"
+    if live or "harness" in scope:
+        check(current, "missing precommitted blind risk coverage")
+    if after is not None:
+        lower = after if isinstance(after, datetime) else instant(after)
+        check(instant(commit["body"]["issued"]) > lower, "stale blind freeze")
     check(
         set(fixed)
-        == {
-            "protocol",
-            "case_root",
-            "gold_root",
-            "corpus",
-            "count",
-            "custodian",
-            "nonce",
-        }
-        and fixed["protocol"] == "blind-v2"
+        == (
+            {
+                "protocol",
+                "case_root",
+                "gold_root",
+                "corpus",
+                "count",
+                "custodian",
+                "nonce",
+            }
+            | ({"risk_root", "scope"} if current else set())
+        )
+        and (current and fixed["scope"] == scope or fixed["protocol"] == "blind-v2")
         and fixed["custodian"] == digest(public)
         and fixed["corpus"] == scope["corpus"]
         and all(
@@ -151,6 +166,40 @@ def supplement(commit, report, public, account, scope, used, case_hashes):
     rows = proof["executions"]
     check(isinstance(rows, list) and len(rows) == fixed["count"], "blind coverage")
     cases = set()
+    if current:
+        check(
+            {r["risk"] for r in rows} == BLIND_RISKS
+            and digest(sorted([r["case_hash"], r["risk"]] for r in rows))
+            == fixed["risk_root"]
+            and all(
+                len({r[k] for r in rows}) == len(rows)
+                for k in ("trace", "evidence", "observation")
+            )
+            and all(
+                re.fullmatch(HEX, r["observation"])
+                and r["harness"] == scope["harness"]
+                and r["manifest"] == scope["manifest"]
+                and r["evidence"]
+                == digest(
+                    {
+                        k: r[k]
+                        for k in (
+                            "request_id",
+                            "case_hash",
+                            "reference",
+                            "risk",
+                            "trace",
+                            "observation",
+                            "manifest",
+                            "harness",
+                            "executed",
+                        )
+                    }
+                )
+                for r in rows
+            ),
+            "blind risk substitution or reuse",
+        )
     for r in rows:
         rid = r["request_id"]
         check(
@@ -208,13 +257,13 @@ def policy(cfg, roots):
         dict(
             harness=cfg["harness"],
             roots=roots,
-            protocol="blind-v2",
+            protocol="blind-v3",
             control=cfg["control"],
         )
     )
 
 
-def verify(item, proofs, bundle, env=None):
+def verify(item, proofs, bundle, env=None, *, after=None):
     env = env if env is not None else os.environ
     cfg = item["runtime"]
     scope = scope_for(item)
@@ -226,6 +275,19 @@ def verify(item, proofs, bundle, env=None):
     pinned = policy(cfg, roots)
     account = env["OILGAS_LOCATOR"]
     observed = signed(bundle["replay"], roots["validator"], "qualification", account)
+    from ops.qualification import collect
+
+    check(
+        set(bundle) == {"replay", "freeze", "blind", "artifacts"},
+        "wrong qualification bundle",
+    )
+    actual = collect(item, proofs, bundle["artifacts"], env, after=after)
+    check(
+        digest(observed) == digest(actual)
+        and instant(bundle["replay"]["body"]["issued"])
+        >= instant(actual["completed_at"]),
+        "qualification is detached from independent replay",
+    )
     cases, suites = catalog()
     check(
         len(cases) == 60
@@ -305,6 +367,8 @@ def verify(item, proofs, bundle, env=None):
         scope,
         used,
         {digest(c["question"]) for c in cases.values()},
+        live=True,
+        after=after,
     )
     check(
         observed["blind"] == blind

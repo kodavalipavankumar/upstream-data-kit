@@ -23,7 +23,7 @@ ALLOWED = re.compile(
     r"(?:ops|oilgas|tests|schema_design)/(?:\w+/)*\w+\.py|ops/\w+\.sql|"
     r"schema_design/results/keys\.json|tests/fixtures/synthetic_documents/[\w/-]+\.txt|"
     r"docs/implementation/\w+\.(?:py|sql)|docs/architecture/SYSTEM_ARCHITECTURE\.md|"
-    r"docs/runbooks/OPERATIONS\.md|sql/[\w-]+\.sql|"
+    r"docs/runbooks/(?:OPERATIONS|RELEASE_WORKERS)\.md|sql/[\w-]+\.sql|"
     r"mcp_worker/(?:[\w.-]+\.(?:js|ps1)|package(?:-lock)?\.json|tools\.json|wrangler\.toml|README\.md)|"
     r"dbt/(?:(?:seeds|models|tests|macros)/[\w./-]+\.(?:yml|yaml|sql|csv)|"
     r"(?:dbt_project|profiles|packages|package-lock)\.yml)|"

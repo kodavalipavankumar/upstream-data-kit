@@ -67,7 +67,10 @@ class Custody(unittest.TestCase):
         statements = [
             s for s in control_grants() if s.endswith("OILGAS_PROD_CONSUMER;")
         ]
-        self.assertEqual(len(statements), 4)
+        self.assertEqual(len(statements), 5)
+        self.assertEqual(
+            sum("SELECT ON VIEW" in s and ".CANARY_ROUTE " in s for s in statements), 1
+        )
         self.assertEqual(
             sum("SELECT ON VIEW" in s and ".CONSUMER_ROUTE " in s for s in statements),
             1,

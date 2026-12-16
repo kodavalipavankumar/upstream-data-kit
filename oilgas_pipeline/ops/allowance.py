@@ -178,6 +178,10 @@ def _tables(db):
     db.execute("""create table if not exists spend_settlements(
         day text, observed real, proof text unique, billed integer, holds text,
         primary key(day,observed))""")
+    db.execute("""create table if not exists spend_completion(
+        id text primary key, envelope blob, proof text unique)""")
+    db.execute("""create table if not exists spend_lifecycle(
+        id text primary key, run text not null, operation text not null)""")
 
 
 @contextmanager
@@ -243,7 +247,7 @@ def _verify_db(db, p, *, persist):
 def _status(db, p, limit, now):
     # Legacy and new callers share exactly the same reservations and exposure.
     totals = Budget.tally(db)
-    quotas = {}
+    quotas: dict[str, int | None] = {}
     for key, cfg in p["quotas"].items():
         require(
             re.fullmatch(NAME, key)
@@ -266,8 +270,9 @@ def _status(db, p, limit, now):
         ).fetchone()[0]
         quotas[key] = number(cfg["remaining_milli"], 0) - held
     concurrent, expired = db.execute(
-        """select count(case when expires>? then 1 end),count(case when expires<=? then 1 end)
-           from spend_leases where ended is null""",
+        """select count(case when expires>? or state in ('open','hosted','uncertain') then 1 end),
+                  count(case when expires<=? then 1 end)
+           from spend_leases where ended is null or state='uncertain'""",
         (now.timestamp(), now.timestamp()),
     ).fetchone()
     return dict(
@@ -284,6 +289,180 @@ def _status(db, p, limit, now):
 
 def status():
     return _acquire(None, None, None, preview=True)
+
+
+def _run_id(run):
+    require(
+        isinstance(run, str) and re.fullmatch("[a-f0-9]{64}", run),
+        "invalid lifecycle run",
+    )
+    return run
+
+
+def _stages(run):
+    with database(read=True) as db:
+        _tables(db)
+        return db.execute(
+            """select l.id,s.operation,l.attempt,l.state
+            from spend_lifecycle s join spend_leases l on l.id=s.id
+            where s.run=? order by l.attempt""",
+            (_run_id(run),),
+        ).fetchall()
+
+
+def observed_leases(details, binding):
+    """Verify the actual durable holds for each independently replayed portal event.
+
+    Read a snapshot only. Expiry never counts as proof of completion. An
+    uncertain timeout must first be reconciled by the independent monitor.
+    """
+    receipts: dict[str, str] = {}
+    with database(read=True) as db:
+        _tables(db)
+        for d in details.values():
+            trace = d["trace"]
+            start, end = (
+                utc(trace["started"]).timestamp(),
+                utc(trace["completed"]).timestamp(),
+            )
+            cid = trace["correlation"]
+            expected = {"portal_" + cid: "portal"}
+            requests = (d["event"].get("result") or {}).get("receipts", {})
+            for r in requests.values():
+                if r.get("submitted") or r["type"] == "planning":
+                    kind = "planning" if r["type"] == "planning" else "agent"
+                    expected[digest([cid, r["request"], kind])] = kind
+            ids = trace["reservations"]
+            require(
+                len(ids) == len(set(ids)) == len(expected)
+                and not receipts.keys() & set(ids),
+                "missing or reused reservations",
+            )
+            for key in ids:
+                row = db.execute(
+                    """select l.operation,l.feature,l.binding,l.policy,l.starts,l.expires,
+                      l.ended,l.state,l.quota,l.units,l.attempt,l.amount,r.category,r.amount,p.account
+                    from spend_leases l join reservations r on r.operation=l.id
+                    join spend_policy p on p.policy=l.policy where l.id=?""",
+                    (key,),
+                ).fetchone()
+                require(row is not None, "unrecorded lease")
+                (
+                    op,
+                    kind,
+                    source,
+                    policy,
+                    begun,
+                    expiry,
+                    stop,
+                    state,
+                    quota,
+                    units,
+                    attempt,
+                    amount,
+                    category,
+                    reserved,
+                    acct,
+                ) = row
+                require(
+                    key == digest([account(), op, attempt])
+                    and acct == account()
+                    and binding == source
+                    and expected.pop(op, None) == kind
+                    and quota
+                    and units > 0
+                    and category in CAPS
+                    and 0 < amount == reserved
+                    and policy
+                    and state in ("failed", "closed")
+                    and stop
+                    and start <= begun <= end <= stop
+                    and end <= expiry
+                    and (
+                        state == "closed"
+                        or trace["status"] == "TIMEOUT"
+                        or (
+                            trace["status"] == trace.get("decision") == "DENIED"
+                            and trace["calls"] == 0
+                            and not requests
+                            and kind == "portal"
+                        )
+                    ),
+                    "detached or unresolved lease",
+                )
+                receipts[key] = digest(row)
+            require(not expected, "unreserved operation")
+    return digest(receipts)
+
+
+def operation_status(run):
+    """Read even expired reservations to reconcile an interrupted worker."""
+    return {ident: state for ident, _, _, state in _stages(run)}
+
+
+def operation_attempts(run):
+    return {
+        operation: (attempt, state) for _, operation, attempt, state in _stages(run)
+    }
+
+
+def ready(binding, features=("portal", "agent", "planning")):
+    """Advisory capacity on one local snapshot. No network, mutation or release.
+
+    Sum account and shared quota exposure for a whole minimum request. Each
+    real operation still requires transactional admission before dispatch.
+    """
+    from collections import Counter
+
+    try:
+        if not features or os.environ.get("GITHUB_ACTIONS") == "true":
+            return False
+        p, limit = _policy()
+        now = _now()
+        with database(read=True) as db:
+            _tables(db)
+            _verify_db(db, p, persist=False)
+            state = _status(db, p, limit, now)
+            if state["active"] + len(features) > p["concurrent"]:
+                return False
+            needed: Counter[str] = Counter()
+            total = 0
+            for name, n in Counter(features).items():
+                _scope("ready", name, binding)
+                cfg = p["features"][name]
+                amount = number(cfg["milli"])
+                quota = cfg["quota"]
+                total += amount * n
+                needed[quota] += n * number(cfg["units"])
+                expiry = now + timedelta(seconds=number(cfg["seconds"]))
+                if (
+                    binding not in cfg["bindings"]
+                    or cfg["category"] not in CAPS
+                    or amount > number(p["per_call_milli"])
+                    or expiry
+                    > min(utc(p["expires"]), utc(p["quotas"][quota]["expires"]))
+                ):
+                    return False
+                recent, failures = _recent(db, cfg, name, now)
+                if recent + n > number(cfg["calls"]) or failures >= number(
+                    cfg["failure_limit"]
+                ):
+                    return False
+            return total <= state["remaining_milli"] and all(
+                n <= (state["feature_remaining_milli"].get(q) or 0)
+                for q, n in needed.items()
+            )
+    except (KeyError, TypeError, ValueError, ArithmeticError, OSError, sqlite3.Error):
+        return False
+
+
+def _recent(db, cfg, feature, now):
+    return db.execute(
+        """select count(*), count(case when state in ('failed','uncertain')
+           or (state in ('open','hosted') and expires<=?) then 1 end)
+           from spend_leases where feature=? and starts>?""",
+        (now.timestamp(), feature, now.timestamp() - number(cfg["window_seconds"])),
+    ).fetchone()
 
 
 @dataclass(frozen=True)
@@ -336,6 +515,7 @@ def _acquire(
         os.environ.get("GITHUB_ACTIONS") != "true", "hosted runner needs signed permit"
     )
     p, limit = _policy()
+    lifecycle = os.environ.get("OILGAS_LIFECYCLE_RUN")
     if legacy_limit is not None:
         limit = min(limit, number(legacy_limit))
     with database(read=preview) as db:
@@ -371,32 +551,51 @@ def _acquire(
             and expires <= min(utc(p["expires"]), utc(p["quotas"][quota]["expires"])),
             "insufficient spend, quota, time or concurrency allowance",
         )
-        require(number(attempt) <= 1 + number(cfg["retries"], 0), "retry cap")
+        attempt = number(attempt)
         if hosted:
             operation = digest([operation, hosted])
+        original = operation
+        count = attempt
+        if lifecycle is not None:
+            require(not hosted, "hosted permits are dispatch scoped")
+            operation = digest([_run_id(lifecycle), operation])
+            # The worker receives a stage-wide dispatch number. After a crash
+            # a later substep may be reached for the first time on dispatch 2.
+            # Count actual attempts at this operation, while keeping its stable
+            # dispatch number for replay rejection and completion proofs.
+            maximum, count, pending = db.execute(
+                """select coalesce(max(l.attempt),0),
+                   count(case when l.operation=? then 1 end)+1,
+                   count(case when l.attempt<? and l.state not in ('closed','failed') then 1 end)
+                   from spend_lifecycle s join spend_leases l on l.id=s.id where s.run=?""",
+                (operation, attempt, lifecycle),
+            ).fetchone()
+            require(
+                maximum <= attempt <= maximum + 1 and not pending,
+                "invalid lifecycle dispatch",
+            )
+        require(count <= 1 + number(cfg["retries"], 0), "retry cap")
         last = db.execute(
             "select attempt,state,expires,feature,binding from spend_leases where operation=? order by attempt desc limit 1",
             (operation,),
         ).fetchone()
         require(
-            (not last and attempt == 1)
+            (not last and (attempt == 1 or lifecycle is not None))
             or (
                 last
-                and last[0] + 1 == attempt
+                and (
+                    last[0] + 1 == attempt
+                    or lifecycle is not None
+                    and last[0] < attempt
+                )
                 and last[3:] == (feature, binding)
                 and (
-                    last[1] == "failed"
-                    or (last[1] in ("open", "hosted") and last[2] <= now.timestamp())
+                    last[1] == "failed" or lifecycle is not None and last[1] == "closed"
                 )
             ),
             "duplicate dispatch or invalid retry",
         )
-        window = number(cfg["window_seconds"])
-        recent, failures = db.execute(
-            """select count(*), count(case when state='failed' or (state='open' and expires<=?) then 1 end)
-               from spend_leases where feature=? and starts>?""",
-            (now.timestamp(), feature, now.timestamp() - window),
-        ).fetchone()
+        recent, failures = _recent(db, cfg, feature, now)
         require(
             recent < number(cfg["calls"]) and failures < number(cfg["failure_limit"]),
             "rate limit or circuit open",
@@ -412,6 +611,10 @@ def _acquire(
                 after_milli=state["remaining_milli"] - amount,
             )
         key = digest([account(), operation, attempt])
+        if lifecycle is not None:
+            db.execute(
+                "insert into spend_lifecycle values(?,?,?)", (key, lifecycle, original)
+            )
         db.execute(
             "insert into reservations(operation,category,amount) values(?,?,?)",
             (key, cfg["category"], amount),
@@ -574,20 +777,41 @@ def _remote(operation, feature, binding, seconds, attempt):
 
 
 @contextmanager
-def lease(operation, feature, *, binding, seconds=None, attempt=1):
+def lease(
+    operation, feature, *, binding, seconds=None, attempt=1, minimum=1, category=None
+):
     if os.environ.get("GITHUB_ACTIONS") == "true":
+        require(
+            minimum == 1 and category is None,
+            "hosted permit does not bind a local minimum",
+        )
         hold = _remote(operation, feature, binding, seconds, attempt)
         yield hold
         hold.check()
         return
-    hold = _acquire(operation, feature, binding, seconds=seconds, attempt=attempt)
+    hold = _acquire(
+        operation,
+        feature,
+        binding,
+        seconds=seconds,
+        attempt=attempt,
+        minimum=minimum,
+        category=category,
+    )
     result = "failed"
     try:
         hold.check()
         yield hold
         hold.check()
         result = "closed"
+    except (TimeoutError, subprocess.TimeoutExpired, ConnectionError):
+        result = "uncertain"
+        raise
     finally:
+        if result != "closed" and (
+            _now().timestamp() >= hold.expires or time.monotonic() >= hold.deadline
+        ):
+            result = "uncertain"
         with database() as db:
             changed = db.execute(
                 "update spend_leases set state=?,ended=? where id=? and ended is null",
@@ -596,16 +820,86 @@ def lease(operation, feature, *, binding, seconds=None, attempt=1):
             require(changed.rowcount == 1, "lost allowance lease")
 
 
+def complete(envelope):
+    """Persist independent proof of a completed hosted or interrupted job.
+
+    The trusted monitor verifies the final workflow/job state and query
+    history. An expired dispatch alone never evidences that work drained.
+    Completion does not reduce account or service exposure.
+    """
+    data = verify(envelope, _public(), "completion-v1")
+    operation = data["operation"]
+    dispatch = data.get("dispatch")
+    _scope(operation, data["feature"], data["binding"])
+    if dispatch:
+        require(
+            _dispatch(**dispatch) == dispatch
+            and number(data["run_id"]) > 0
+            and data["run_attempt"] == 1,
+            "unverified hosted run",
+        )
+        operation = digest([operation, dispatch])
+    elif data.get("lifecycle") is not None:
+        operation = digest([_run_id(data["lifecycle"]), operation])
+    ident = digest([account(), operation, number(data["attempt"])])
+    end = utc(data["finished"])
+    require(
+        data["id"] == ident
+        and data["drained"] is True
+        and data["result"] in {"success", "failure", "cancelled"}
+        and end <= utc(data["observed_at"]) <= _now()
+        and re.fullmatch(QUERY, data["history_query"])
+        and re.fullmatch("[0-9a-f]{64}", data["evidence"]),
+        "unknown completion",
+    )
+    with database() as db:
+        _tables(db)
+        prior = db.execute(
+            "select proof from spend_completion where id=?", (ident,)
+        ).fetchone()
+        if prior:
+            require(prior == (digest(envelope),), "conflicting completion")
+            return ident
+        row = db.execute(
+            "select starts,expires,state from spend_leases where id=? and feature=? and binding=? and policy=?",
+            (ident, data["feature"], data["binding"], data["policy"]),
+        ).fetchone()
+        require(
+            row
+            and row[0] <= end.timestamp()
+            and (
+                row[2] == "hosted"
+                if dispatch
+                else row[2] in {"callback", "uncertain"}
+                or (row[2] == "open" and row[1] <= _now().timestamp())
+            ),
+            "completion scope",
+        )
+        db.execute(
+            "insert into spend_completion values(?,?,?)",
+            (ident, canonical(envelope), digest(envelope)),
+        )
+        db.execute(
+            "update spend_leases set state=?,ended=? where id=?",
+            (
+                "closed" if data["result"] == "success" else "failed",
+                end.timestamp(),
+                ident,
+            ),
+        )
+    return ident
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     subs = parser.add_subparsers(dest="action", required=True)
-    for action in ("preview", "run", "issue", "status", "anchor", "settle"):
+    for action in ("preview", "run", "issue", "status", "anchor", "settle", "complete"):
         sub = subs.add_parser(action)
         if action in ("status", "anchor"):
             continue
-        if action == "settle":
+        if action in {"settle", "complete"}:
             sub.add_argument("receipt", type=Path)
             continue
         for name in ("operation", "feature", "binding"):
@@ -637,6 +931,8 @@ def main():
     elif action == "anchor":
         with database(read=True) as db:
             print(json.dumps(anchor(db)))
+    elif action == "complete":
+        print(complete(json.loads(data["receipt"].read_bytes())))
     elif action == "settle":
         from ops.settlement import settle
 

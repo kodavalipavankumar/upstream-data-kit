@@ -235,6 +235,9 @@ def main():
                 raise PermissionError("missing staged release")
             candidate.snapshot()
         if step == "stage":
+            from ai.release.handoff import publish
+
+            publish(m, step)
             print("Staged and read back", artifact)
             return
         if "knowledge/authorization.json" in files:
@@ -248,11 +251,13 @@ def main():
         artifacts = build(m, folder, key=key, timeout=min(900, hold.remaining()))
         hold.check()
         receipt = deploy(candidate, ROOT / "dbt/target", folder, corpus)
-        if stage == "PROD":
-            from ai.release.handoff import upload
+        from ai.release.handoff import upload, publish
 
+        packet = None
+        if stage == "PROD":
             hold.check()
-            upload(candidate, ROOT / "dbt/target", folder)
+            packet = upload(candidate, ROOT / "dbt/target", folder)
+        publish(m, step, packet)
         print(
             json.dumps(
                 dict(

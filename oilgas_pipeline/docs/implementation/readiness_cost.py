@@ -187,7 +187,7 @@ def estimates(ids):
     )
 
 
-def project(counter, blind_per_release):
+def project(counter, blind_per_release, continuation=False):
     # Inherit the measured sensitivities used by cost_audit.estimate().
     bands = [
         (".04", ".08", ".105", ".06", 10),
@@ -220,11 +220,19 @@ def project(counter, blind_per_release):
         "A primary turns": (dict(router=ordinary), "0"),
         "B primary turns": (dict(router=ordinary), "0"),
         "denial probes and connector": (dict(router=2 * denied + 2), "0"),
-        "transition validation and smoke": (dict(router=2 * 3 * smoke), "0"),
+        "transition validation and smoke": (dict(router=(3 if continuation else 2) * 3 * smoke), "0"),
         "independent endpoints": (dict(direct=12), "0"),
         "matched DEV refresh": (dict(dev), "0"),
         "three delivery paths refresh": (dict(direct=12), "0"),
     }
+    if continuation:
+        # Separate B when serving changes invalidate comparison or delivery joins.
+        # Model every denial at success cost. The actual goal is zero AI work
+        # for requests denied by access policy.
+        stages["B matched DEV refresh"] = (dict(dev), "0")
+        stages["B three delivery paths refresh"] = (dict(direct=12), "0")
+        stages["negative native and inference paths"] = (dict(router=2 * 2 * 5), "0")
+        check(blind_per_release is not None and blind_per_release >= 7)
     if blind_per_release is not None:
         check(blind_per_release > 0)
         stages["two blind supplements"] = (dict(router=2 * blind_per_release), "0")
@@ -256,8 +264,9 @@ def project(counter, blind_per_release):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--blind-per-release", type=int)
+    parser.add_argument("--continuation", action="store_true")
     args = parser.parse_args()
     data, ids = observations()
     counter = estimates(ids)
-    data.update(feature=counter, scenarios=project(counter, args.blind_per_release))
+    data.update(feature=counter, scenarios=project(counter, args.blind_per_release, args.continuation))
     print(json.dumps(data, default=str, sort_keys=True, indent=2))

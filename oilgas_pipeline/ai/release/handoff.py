@@ -1,6 +1,7 @@
 """Deliver only fixed dbt and build receipts. Encrypt before PUT, never export profiles."""
 
 import base64
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -114,6 +115,30 @@ def upload(candidate, dbt_path, folder):
         ).fetchall()
         if (check / local.name).read_bytes() != blob:
             raise PermissionError("handoff integrity")
+    return sha256(blob).hexdigest()
+
+
+def commitment(manifest, step, run, packet=None):
+    """Bind the provider-authenticated job to these exact private artifact bytes."""
+    if (
+        step not in {"stage", "deploy"}
+        or not re.fullmatch(r"[1-9][0-9]*", str(run))
+        or (manifest["environment"] == "PROD" and step == "deploy") != bool(packet)
+        or packet
+        and not re.fullmatch("[a-f0-9]{64}", packet)
+    ):
+        raise ValueError("delivery scope")
+    return digest(["delivery/2", digest(manifest), step, str(run), packet])
+
+
+def publish(manifest, step, packet=None):
+    if os.environ.get("TF_BUILD", "").lower() == "true":
+        marker = commitment(manifest, step, os.environ["BUILD_BUILDID"], packet)
+        print("##vso[build.addbuildtag]delivery-" + marker)
+    else:
+        marker = commitment(manifest, step, os.environ["GITHUB_RUN_ID"], packet)
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as output:
+            output.write("delivery=" + marker + "\n")
 
 
 def fetch(run, t, manifest, directory, dbt):
@@ -129,7 +154,8 @@ def fetch(run, t, manifest, directory, dbt):
         if len(run.rows("list " + dest)) != 1:
             raise ValueError("ambiguous delivery")
         run.sql("get " + dest + name + " '" + Path(tmp).as_uri() + "/'").fetchall()
-        payload = decode((Path(tmp) / name).read_bytes(), identity, key)
+        packet = (Path(tmp) / name).read_bytes()
+        payload = decode(packet, identity, key)
     dbt.mkdir(mode=0o700, parents=True, exist_ok=True)
     for k, data in payload.items():
         path = (dbt if k in DBT else directory) / k
@@ -141,4 +167,15 @@ def fetch(run, t, manifest, directory, dbt):
     verified, graph, _ = verify(directory, dbt)
     if verified != manifest:
         raise PermissionError("wrong release delivered")
+    from ai.control_plane.trust import atomic, read
+
+    binding = dict(
+        packet=sha256(packet).hexdigest(),
+        members={k: sha256(data).hexdigest() for k, data in payload.items()},
+    )
+    record = directory / "handoff.json"
+    if not record.exists():
+        atomic(record, binding)
+    if read(record) != binding:
+        raise PermissionError("handoff receipt drift")
     return digest(graph)

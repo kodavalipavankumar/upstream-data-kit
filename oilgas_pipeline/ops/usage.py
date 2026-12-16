@@ -254,7 +254,19 @@ def rollup(directory, prefix="meter"):
     )
 
 
-def correlate(event, *, meters, spans, queries, messages, verdict=None):
+def correlate(
+    event,
+    *,
+    meters,
+    spans,
+    queries,
+    messages,
+    functions=(),
+    services=(),
+    prices=None,
+    scope=None,
+    verdict=None,
+):
     """Join a redacted execution to independent receipts. Never infer PASS
     from a successful transport, agent response or presence of a span.
     """
@@ -270,22 +282,191 @@ def correlate(event, *, meters, spans, queries, messages, verdict=None):
     meter = index(meters, "request_id")
     history = index(queries, "query_id")
     message = index(messages, "request_id")
+    service = index(services, "allocation_id")
+    by_query = defaultdict(list)
+    granular_functions = {}
+    for row in functions:
+        grain = tuple(row.get(k) for k in GRAINS["function"].split())
+        if grain in granular_functions:
+            if granular_functions[grain] != row:
+                raise ValueError("conflicting AI function attribution")
+            continue
+        granular_functions[grain] = row
+        by_query[row["query_id"]].append(row)
     ids = set()
     trace_ids = set()
     tools = []
     reasons = set()
     executions = event["executions"]
+    costs = Counter()
+    billed_queries = set()
+    requests = {}
+    planners = 0
+    if scope is not None and (
+        not scope.get("link")
+        or event.get("link") != scope["link"]
+        or any(
+            not scope.get(k) or event.get(k) != scope[k]
+            for k in (
+                "principal",
+                "role",
+                "seal",
+                "harness",
+                "control",
+                "serving",
+                "model",
+                "release",
+            )
+        )
+    ):
+        reasons.add("application binding")
+
+    def charge(service, value):
+        if value is None:
+            reasons.add("unavailable attribution")
+            return
+        amount = D(str(value))
+        if not amount.is_finite() or amount < 0:
+            raise ValueError("invalid attributed credits")
+        costs[service] += amount
+
+    def query_history(query, receipt, role, *, nested=False):
+        row = history.get(query, {})
+        if row.get("role_name") != role or row.get("execution_status") != "SUCCESS":
+            reasons.add("query")
+        if scope is not None:
+            if (
+                not receipt.get("tag_hash")
+                or (
+                    nested
+                    and row.get("parent_query_id")
+                    and row["parent_query_id"] != receipt.get("query")
+                    and row.get("root_query_id") != receipt.get("query")
+                )
+                or (
+                    row.get("tag_hash") != receipt["tag_hash"]
+                    and not (
+                        nested and row.get("tag_hash") is None and row.get("sql_hash")
+                    )
+                )
+                or row.get("principal") != scope.get("service_principal")
+                or not row.get("start_time")
+                or not row.get("end_time")
+                or not utc(scope["started_at"])
+                <= utc(row["start_time"])
+                <= utc(row["end_time"])
+                <= utc(scope["finished_at"])
+            ):
+                reasons.add("query scope")
+            if query not in billed_queries:
+                charge("WAREHOUSE_METERING", row.get("credits_attributed_compute"))
+                if row.get("credits_used_query_acceleration"):
+                    charge(
+                        "QUERY_ACCELERATION", row.get("credits_used_query_acceleration")
+                    )
+        billed_queries.add(query)
+        return row
+
     if not executions:
         reasons.add("no execution")
     for receipt in executions:
-        rid = receipt.get("request_id") or receipt.get("request")
+        rid = receipt.get("request_id")
         qid = receipt.get("query")
         role = receipt.get("role") or event.get("role")
+        parent = receipt.get("parent_request_id")
+        if scope is not None:
+            local = receipt.get("request")
+            if (
+                not rid
+                and receipt.get("agent")
+                and receipt.get("version") != "AI_COMPLETE"
+            ):
+                # DATA_AGENT_RUN can return no provider ID. Only the actual
+                # CORTEX_AGENT_REQUEST span with the same client metadata can
+                # identify it. Never use a local ID as a billing ID.
+                recovered = {
+                    s.get("request_id")
+                    for s in spans
+                    if s.get("event_name") == "CORTEX_AGENT_REQUEST"
+                    and (s.get("client_metadata") or {}).get("request") == local
+                    and s.get("principal") == scope.get("service_principal")
+                    and s.get("principal_role") == role
+                    and s.get("version_name") == receipt.get("version")
+                    and s.get("agent_name") == receipt["agent"]
+                    and s.get("query_id") == qid
+                }
+                if len(recovered) == 1:
+                    rid = recovered.pop()
+            if local in requests and not parent and receipt.get("thread_id"):
+                reported = meter.get(rid, {}).get("parent_request_id")
+                if reported and requests[local] == (reported, qid):
+                    parent = reported
+            same_parent = (
+                local in requests and bool(parent) and requests[local] == (parent, qid)
+            )
+            if (
+                not local
+                or local in requests
+                and not same_parent
+                or not qid
+                or not scope.get("service_principal")
+                or receipt.get("service_principal") != scope["service_principal"]
+                or any(
+                    not receipt.get(k) or receipt[k] != scope.get(k)
+                    for k in ("environment", "account", "release", "role", "model")
+                )
+            ):
+                reasons.add("receipt scope")
+            requests[local] = (rid, qid)
+        if receipt.get("type") == "planning" or receipt.get("version") == "AI_COMPLETE":
+            planners += 1
+            if (
+                not role
+                or not qid
+                or qid in billed_queries
+                or receipt.get("version") != "AI_COMPLETE"
+            ):
+                reasons.add("planner identity")
+                continue
+            query_history(qid, receipt, role)
+            bill = by_query.get(qid)
+            if not bill or any(
+                x.get("principal_role") != role
+                or x.get("model_name") != receipt.get("model")
+                or str(x.get("function_name", "")).upper()
+                not in {"AI_COMPLETE", "COMPLETE"}
+                for x in bill
+            ):
+                reasons.add("planner usage")
+            else:
+                charge("AI_FUNCTIONS", _total(bill, "credits"))
+            continue
         if not rid or rid in ids or not role or not receipt.get("version"):
             reasons.add("identity")
             continue
         ids.add(rid)
         usage = meter.get(rid, {})
+        if scope is not None:
+            if (
+                scope["versions"].get(receipt.get("agent")) != receipt["version"]
+                or not usage.get("start_time")
+                or not usage.get("end_time")
+                or not utc(scope["started_at"])
+                <= utc(usage["start_time"])
+                <= utc(usage["end_time"])
+                <= utc(scope["finished_at"])
+            ):
+                reasons.add("native version or time")
+            try:
+                reported_models = {
+                    model
+                    for (_, service_name, model) in granular([usage])
+                    if service_name == "cortex_agents"
+                }
+                if reported_models != {receipt["model"]}:
+                    reasons.add("native model")
+            except (KeyError, ValueError, TypeError, ArithmeticError):
+                reasons.add("native model")
         if (
             not usage
             or usage.get("role_name") != role
@@ -293,14 +474,32 @@ def correlate(event, *, meters, spans, queries, messages, verdict=None):
             or not receipt.get("agent")
             or usage.get("agent_database_name")
             != "OILGAS_GOLD_" + str(receipt.get("environment"))
-            or usage.get("agent_schema_name") != "AI_" + str(event.get("release"))
-            or usage.get("parent_request_id") != receipt.get("parent_request_id")
+            or usage.get("agent_schema_name")
+            != (
+                "EXTERNAL_"
+                if receipt.get("agent") == "EXTERNAL_TRAINING_AGENT"
+                else "AI_"
+            )
+            + str(event.get("release"))
+            or usage.get("parent_request_id") != parent
         ):
             reasons.add("usage")
         observed = [
             s for s in spans if rid in (s.get("request_id"), s.get("agent_request"))
         ]
         traces = {s.get("trace_id") for s in observed}
+        if scope is not None:
+            if any(s.get("principal") != scope["service_principal"] for s in observed):
+                reasons.add("span principal")
+            tool_ids = {
+                (t.get("id"), t.get("native_name", t.get("name")))
+                for t in receipt["tools"]
+            }
+            emitted = {
+                (s["tool_id"], s.get("tool_name")) for s in observed if s.get("tool_id")
+            }
+            if len(tool_ids) != len(receipt["tools"]) or tool_ids != emitted:
+                reasons.add("tool attribution")
         if (
             len(traces) != 1
             or not all(traces)
@@ -315,6 +514,25 @@ def correlate(event, *, meters, spans, queries, messages, verdict=None):
         trace_ids.update(traces - {None})
         reported = {s["sql_id"] for s in observed if s.get("sql_id")}
         actual = {i for t in receipt["tools"] for i in t.get("queries", [])}
+        statements = {q["query"]: q for q in receipt.get("statements", [])}
+        if statements and not actual:
+            actual = set(statements)
+        if scope is not None:
+            if actual != set(statements) or len(statements) != len(
+                receipt.get("statements", [])
+            ):
+                reasons.add("statement membership")
+            for query, stmt in statements.items():
+                row = history.get(query, {})
+                if (
+                    not stmt.get("sql")
+                    or not stmt.get("rows")
+                    or row.get("sql_hash") != stmt["sql"]
+                    or row.get("rows_hash") != stmt["rows"]
+                    or row.get("semantic_view") != stmt.get("view")
+                    or query in billed_queries
+                ):
+                    reasons.add("statement binding")
         if reported != actual or any(
             s.get("status") not in ("SUCCESS", "success", "OK")
             for s in observed
@@ -322,9 +540,7 @@ def correlate(event, *, meters, spans, queries, messages, verdict=None):
         ):
             reasons.add("SQL proof")
         for query in reported | actual | ({qid} if qid else set()):
-            row = history.get(query, {})
-            if row.get("role_name") != role or row.get("execution_status") != "SUCCESS":
-                reasons.add("query")
+            query_history(query, receipt, role, nested=query in statements)
         if (
             receipt.get("message_id")
             or receipt.get("thread_id")
@@ -343,31 +559,184 @@ def correlate(event, *, meters, spans, queries, messages, verdict=None):
             ):
                 reasons.add("message")
         for tool in receipt["tools"]:
-            if tool.get("status") != "success" or tool.get("error"):
+            timeout = (
+                bool(scope)
+                and scope.get("expected_timeout") is True
+                and (
+                    event.get("status") == receipt.get("status") == "TIMEOUT"
+                    and receipt.get("agent") == "EXTERNAL_TRAINING_AGENT"
+                    and tool.get("kind") == "mcp"
+                    and tool.get("status") == "timeout"
+                    and any(
+                        s.get("tool_id") == tool.get("id")
+                        and s.get("status") in ("TIMEOUT", "timeout")
+                        for s in observed
+                    )
+                )
+            )
+            if not timeout and (tool.get("status") != "success" or tool.get("error")):
                 reasons.add("tool")
             tools.append(tool["name"])
+    if scope is not None and executions:
+        for query in event.get("auxiliary", []):
+            if query in billed_queries:
+                reasons.add("reused query")
+            query_history(query, executions[0], scope["role"])
+        if set(history) != billed_queries or set(meter) != ids:
+            reasons.add("unmatched accounting rows")
     if any(
         m.get("parent_request_id") in ids and key not in ids for key, m in meter.items()
     ):
         reasons.add("unmatched child")
     rows = [meter[i] for i in ids if i in meter]
-    if agents(rows)["state"] != "MATCHED":
+    if (ids or not planners) and agents(rows)["state"] != "MATCHED":
         reasons.add("granularity")
     flat = granular(rows) if not reasons else {}
+    if flat:
+        charge("CORTEX_AGENTS", sum(sum(c.values()) for _, _, c in flat.values()))
+    for row in service.values():
+        if (
+            row.get("request_id") not in ids
+            or row.get("service_type")
+            not in {"AI_SERVICES", "CORTEX_SEARCH", "AI_FUNCTIONS", "EXTERNAL_MCP"}
+            or row.get("query_id") in billed_queries
+        ):
+            reasons.add("service grain")
+        else:
+            charge(row["service_type"], row.get("credits"))
+    if scope is not None:
+        required = set(scope.get("required_services", []))
+        if not required <= set(costs):
+            reasons.add("missing service costs")
+    currency = None
+    if prices is not None:
+        if not set(costs) <= prices.keys():
+            reasons.add("missing price")
+        else:
+            rates = {k: D(str(prices[k])) for k in costs}
+            if any(not v.is_finite() or v < 0 for v in rates.values()):
+                raise ValueError("invalid service price")
+            currency = sum(costs[k] * rates[k] for k in costs)
+    tokens = Counter()
+    for _, counts, _ in flat.values():
+        tokens.update(counts)
     return dict(
         request=event["request"],
         elapsed_ms=event["elapsed_ms"],
         tools=tools,
         trace_ids=sorted(trace_ids),
         missing=sorted(reasons),
-        model_calls=len(flat) if flat else None,
-        credits=sum(sum(c.values()) for _, _, c in flat.values()) if flat else None,
+        model_calls=len(flat) + planners if not reasons else None,
+        provider_requests=sorted(ids),
+        query_ids=sorted(billed_queries),
+        allocation_ids=sorted(service),
+        credits=sum(costs.values()) if costs and not reasons else None,
+        currency_amount=currency if not reasons else None,
+        service_credits=dict(costs),
+        provider_tokens=dict(tokens),
+        cache_classes=dict(
+            sql_result=event.get("sql_result_cache"),
+            discovery=event.get("discovery_cache"),
+            application=event.get("application_cache"),
+        ),
+        fanout=len(ids),
         outcome=verdict if not reasons and verdict in {"PASS", "FAIL"} else "UNKNOWN",
         **{
             k: event.get(k)
-            for k in ("release", "model", "agent", "intent", "principal", "started_at")
+            for k in (
+                "release",
+                "model",
+                "agent",
+                "intent",
+                "principal",
+                "started_at",
+                "finished_at",
+                "seal",
+                "input_digest",
+                "role",
+            )
         },
     )
+
+
+def verified_rates(sample, when):
+    """Resolve the signed tariff mapping from actual UTC-day service rates."""
+    day = utc(when).date().isoformat()
+    source = sample["rate_rows"]
+    billing = sample["rate_classes"]
+    if set(billing) != set(sample["prices"]) or not billing:
+        raise ValueError("missing billing classification")
+    priced = {}
+    for kind, service in billing.items():
+        observed = {
+            D(str(row["effective_rate"]))
+            for row in source
+            if row["currency"] == "USD"
+            and row["date"] == day
+            and row["service_type"] == service
+            and row["rating_type"] == "COMPUTE"
+        }
+        if len(observed) != 1:
+            raise ValueError("missing or conflicting rate")
+        amount = observed.pop()
+        if (
+            not amount.is_finite()
+            or amount <= 0
+            or amount != D(str(sample["prices"][kind]))
+        ):
+            raise ValueError("unverified service price")
+        priced[kind] = amount
+    return priced
+
+
+def matched_cache(pairs):
+    """Paired observed cold/warm trials. A repeat is never proof of a cache hit."""
+    output = {}
+    used = set()
+    groups = defaultdict(lambda: {"cold": [], "warm": []})
+    for first, second in pairs:
+        if any(
+            not first.get(k) or first[k] != second.get(k)
+            for k in (
+                "release",
+                "seal",
+                "intent",
+                "model",
+                "principal",
+                "role",
+                "input_digest",
+            )
+        ) or utc(first["finished_at"]) > utc(second["started_at"]):
+            raise ValueError("unmatched cache trials")
+        group = (first["release"], first["intent"], first["model"])
+        for phase, event in (("cold", first), ("warm", second)):
+            ids = [event["request"], *event["provider_requests"], *event["query_ids"]]
+            if used.intersection(ids) or len(set(ids)) != len(ids):
+                raise ValueError("reused cache observation")
+            used.update(ids)
+            groups[group][phase].append(event)
+    if not groups:
+        raise ValueError("no matched observations")
+    for group, phases in groups.items():
+        output[group] = {}
+        for phase, rows in phases.items():
+            counts = [row["provider_tokens"] for row in rows]
+            known = all(not r["missing"] for r in rows)
+            tokens = {
+                k: _total(counts, k) if known else None
+                for k in ("input", "cache_read_input", "cache_write_input", "output")
+            }
+            classes = {
+                k: dict(Counter(r["cache_classes"].get(k) or "UNKNOWN" for r in rows))
+                for k in ("sql_result", "application", "discovery")
+            }
+            output[group][phase] = dict(
+                performance(rows),
+                tokens=tokens,
+                cache=classes,
+                fanout=sum(row["fanout"] for row in rows) if known else None,
+            )
+    return output
 
 
 def summarize(events, *, by="release"):

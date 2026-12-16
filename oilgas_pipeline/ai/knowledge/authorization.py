@@ -265,13 +265,14 @@ def from_environment(target, *, source, as_of, commit, corpus, env=None):
     )
 
 
-def for_manifest(manifest):
+def for_manifest(manifest, *, env=None):
     s, policy = from_environment(
         Target(manifest["environment"], manifest["release"]),
         source=manifest["source"],
         as_of=manifest["config"]["as_of"],
         commit=manifest["commit"],
         corpus=manifest["corpus"],
+        env=env,
     )
     if (
         manifest["config"]["review_digest"] != policy["authority"]

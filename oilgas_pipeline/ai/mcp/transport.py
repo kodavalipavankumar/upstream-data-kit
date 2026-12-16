@@ -5,6 +5,17 @@ import math
 import os
 import re
 import requests
+from ai.mcp.native import grants, inspect_integration, native, readback
+
+__all__ = [
+    "grants",
+    "inspect_integration",
+    "native",
+    "readback",
+    "introspection",
+    "external",
+    "response",
+]
 
 from ai.mcp.contracts import (
     connector,
@@ -258,3 +269,27 @@ def introspection(endpoint, audience, client_id, secret, *, post=None):
             raise PermissionError("unverified authorization") from None
 
     return verify
+
+
+if __name__ == "__main__":
+    import argparse
+    from ai.ci.semantic import Target
+    from ai.mcp.native import deploy
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["deploy"])
+    parser.add_argument("environment", choices=["DEV", "PROD"])
+    parser.add_argument("release")
+    parser.add_argument("--attempt", type=int, default=1)
+    args = parser.parse_args()
+    try:
+        print(
+            "external-readback",
+            digest(
+                deploy(Target(args.environment, args.release), attempt=args.attempt)
+            ),
+        )
+    except Exception as error:
+        raise SystemExit(
+            "Native MCP deployment stopped (" + type(error).__name__ + ")"
+        ) from None

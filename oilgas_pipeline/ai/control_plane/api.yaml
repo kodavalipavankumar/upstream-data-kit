@@ -1,0 +1,126 @@
+openapi: 3.1.0
+info:
+  title: OilGas investigation gateway
+  version: 1.1.0
+  description: Authenticated, nonstreaming requests. Lanes and releases are server bindings.
+security:
+  - delegate: []
+paths:
+  /live:
+    get:
+      operationId: live
+      security: []
+      responses:
+        '200': {description: Gateway process responds}
+  /ready:
+    get:
+      operationId: ready
+      security: []
+      responses:
+        '200': {description: Bound release and local admission inputs available}
+        '503': {$ref: '#/components/responses/Error'}
+  /v1/investigations:
+    post:
+      operationId: investigate
+      description: Submit at most 8192 bytes with no query string. Supply both conversation and revision for follow-ups.
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, pattern: '^[a-zA-Z0-9_-]{16,80}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [question]
+              dependentRequired:
+                revision: [conversation]
+                conversation: [revision]
+              properties:
+                question:
+                  type: string
+                  pattern: '\S'
+                  maxLength: 4000
+                  description: Maximum 4000 UTF-8 bytes. NUL characters are forbidden.
+                resource:
+                  type: string
+                  enum: [investigation, mcp, structured, documents]
+                  default: investigation
+                  description: A request hint only. It conveys no privileges.
+                conversation: {$ref: '#/components/schemas/Handle'}
+                revision: {$ref: '#/components/schemas/Revision'}
+      responses:
+        '200':
+          description: A reconciled result. Check status before displaying any partial evidence.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [correlation, request, conversation, revision, release, status, path, evidence, synthesis]
+                properties:
+                  correlation: {$ref: '#/components/schemas/Handle'}
+                  request: {$ref: '#/components/schemas/Handle'}
+                  conversation: {$ref: '#/components/schemas/Handle'}
+                  revision: {$ref: '#/components/schemas/Revision'}
+                  release: {type: string, pattern: '^R[0-9]{4,10}$'}
+                  status: {enum: [OK, PARTIAL, AMBIGUOUS, UNSUPPORTED, NO_DATA, CLARIFY]}
+                  path: {type: string}
+                  evidence:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      propertyNames:
+                        enum: [agent, view, columns, units, rows, citations, status, grain, period, limitations, coverage]
+                  synthesis:
+                    type: object
+                    propertyNames:
+                      enum: [table, chart, response, tables, unavailable, observations, limitations, status, missing, answer, claims, clarification, conclusions, columns, rows, units, comparisons]
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '429': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+  /v1/conversations/{handle}:
+    delete:
+      operationId: removeConversation
+      parameters:
+        - in: path
+          name: handle
+          required: true
+          schema: {$ref: '#/components/schemas/Handle'}
+      responses:
+        '200':
+          description: Deleted context in the authenticated scope. Separate audit retention applies.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [correlation, status]
+                properties:
+                  correlation: {$ref: '#/components/schemas/Handle'}
+                  status: {const: deleted}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    delegate: {type: http, scheme: bearer, bearerFormat: EdDSA JWT}
+  schemas:
+    Handle: {type: string, pattern: '^[a-f0-9]{32}$'}
+    Revision: {type: integer, minimum: 1, maximum: 9007199254740991}
+  responses:
+    Error:
+      description: Fail closed. Reconcile previous dispatch before any retry.
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: false
+            required: [correlation, error]
+            properties:
+              correlation: {$ref: '#/components/schemas/Handle'}
+              error: {enum: [invalid_request, unauthenticated, forbidden, not_found, turn_conflict, busy, unavailable, timeout]}
