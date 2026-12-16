@@ -52,6 +52,40 @@ class Limits(unittest.TestCase):
         self.expiry = datetime.now(timezone.utc) + timedelta(days=1)
         self.b = Budget(5, self.expiry, self.path)
 
+    def test_delayed_balance_cannot_extend_or_increase_funds(self):
+        import json
+
+        now = datetime.now(timezone.utc) - timedelta(minutes=1)
+        old, rates, new = [self.path.parent / p for p in ("old", "rates", "new")]
+        row = dict(
+            date=now.date().isoformat(),
+            observed_at=now.isoformat(),
+            currency="USD",
+            free_usage_balance="12",
+            capacity_balance="0",
+            on_demand_consumption_balance="0",
+        )
+
+        def write(path, *rows):
+            path.write_text(json.dumps({"query": "receipt", "rows": rows}))
+
+        write(old, row)
+        write(
+            rates,
+            *(
+                dict(row, rating_type="COMPUTE", service_type=kind, effective_rate="2")
+                for kind in ("WAREHOUSE_METERING", "AI_SERVICES")
+            ),
+        )
+        for balance, expected in (("11", 4500), ("16", 5000)):
+            write(new, dict(row, free_usage_balance=balance))
+            b = Budget.from_trial(old, rates, self.path, latest=new)
+            self.assertEqual(b.limit, expected)
+            self.assertEqual(b.expires, now + timedelta(days=1))
+        write(new, dict(row, on_demand_consumption_balance="1"))
+        with self.assertRaises(PermissionError):
+            Budget.from_trial(old, rates, self.path, latest=new)
+
     def test_restart_and_duplicates(self):
         self.b.reserve("attempt", "inference", 100)
         b = Budget(5, self.expiry, self.path)

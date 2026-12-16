@@ -33,7 +33,7 @@ class Budget:
             )
 
     @classmethod
-    def from_trial(cls, receipt, rates, path=None):
+    def from_trial(cls, receipt, rates, path=None, *, latest=None):
         """Charge the full unsettled ledger against the latest free balance.
         This deliberately counts already billed project costs twice until settled.
         """
@@ -82,6 +82,27 @@ class Budget:
         if not all(rate.is_finite() and rate > 0 for rate in compute):
             raise PermissionError("invalid compute rate")
         available = Decimal(row["free_usage_balance"]) / max(compute)
+        if latest is not None:
+            # After UTC midnight a revised balance can arrive before the next
+            # rate sheet. It can only reduce a still-valid witnessed entitlement.
+            update = json.loads(Path(latest).read_bytes())
+            next_row = update["rows"][0]
+            revised = Decimal(next_row["free_usage_balance"])
+            if (
+                not update["query"]
+                or next_row["date"] != row["date"]
+                or not observed
+                <= datetime.fromisoformat(next_row["observed_at"])
+                <= now
+                or next_row["currency"] != "USD"
+                or not revised.is_finite()
+                or any(
+                    Decimal(next_row[k]) != 0
+                    for k in ("capacity_balance", "on_demand_consumption_balance")
+                )
+            ):
+                raise PermissionError("unverified balance revision")
+            available = min(available, revised / max(compute))
         if not available.is_finite() or available <= 1:
             raise PermissionError("free entitlement exhausted")
         b = cls(available, observed + timedelta(days=1), path)

@@ -111,11 +111,23 @@ def deploy(candidate, artifacts, folder, corpus, *, wait_seconds=300):
     ):
         raise PermissionError("reconcile existing Search services")
     try:
+        # Run the data checks while the dbt query window is still active.
+        # Version commits can outlast the X-Small warehouse idle period.
+        examples = {}
+        for key, sql in verified_queries(t).items():
+            (n,) = candidate.run(key, "select count(*) from (" + sql + ")").fetchone()
+            if n <= 0:
+                raise ValueError("empty semantic view " + key)
+            examples[key] = dict(rows=n, query=cur.sfqid)
         graph, pins = candidate.deploy_full(artifacts, corpus, ready)
         if set(health) != set(docs) or set(pins) != set(graph["agents"]):
             raise ValueError("deployment incomplete")
         evidence = dict(
-            closure=digest(graph), pins=pins, documents=health, examples={}, versions={}
+            closure=digest(graph),
+            pins=pins,
+            documents=health,
+            examples=examples,
+            versions={},
         )
         for name, pin in pins.items():
             if not re.fullmatch(r"VERSION\$(?:[2-9]|[1-9]\d+)", pin):
@@ -137,11 +149,6 @@ def deploy(candidate, artifacts, folder, corpus, *, wait_seconds=300):
             ):
                 raise ValueError("import drift")
             evidence["versions"][name] = dict(query=cur.sfqid, spec=digest(expected))
-        for key, sql in verified_queries(t).items():
-            (n,) = candidate.run(key, "select count(*) from (" + sql + ")").fetchone()
-            if n <= 0:
-                raise ValueError("empty semantic view " + key)
-            evidence["examples"][key] = dict(rows=n, query=cur.sfqid)
         if t.env == "DEV":
             candidate.run("managed_mcp", candidate.text("lab/managed.sql"))
             evidence["managed"] = cur.sfqid

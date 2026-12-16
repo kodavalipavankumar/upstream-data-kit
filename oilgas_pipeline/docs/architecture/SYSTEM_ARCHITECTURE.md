@@ -60,3 +60,13 @@ Use the root specification for the target diagrams. Text flows here show impleme
 | Recovery | Protected route checks a sealed graph, independent validation, policy, snapshot and revocations. Live denials preserved an empty route. | Successful promotion and rollback require two eligible graphs. The SQLite drill has no Snowflake serving effect. |
 
 The caller supplies identity, immutable release and approved scope. A specialist cannot extend that scope. Each call gets its own restricted connection and query tag. A failed tool, non-finite total, duplicate query, missing citation or changed pin invalidates that claim. Inspect per-call timings and plan, tool, SQL, history, reference and source digests in the private receipt. The application returns partial results explicitly. The compare path keeps incompatible units and windows separate.
+
+## Release-bound delivery and validation
+
+The protected consumer first resolves the secure route, binds the caller and selected definition, and rechecks access before publishing a result. The native master routes to six specialists. DEV adds flat and inherited-tool variants for comparison. The explicit investigation engine can dispatch independently traced children. Tool inheritance alone provides no proof of specialist reasoning.
+
+The discovery planner selects typed, authorized measurement or investigation scopes. Unsupported combinations require clarification or denial. It cannot introduce a join, authorize a source or change a unit. The original explicit contracts remain available. Evidence from discovery alone establishes neither successful child execution nor generalization.
+
+The reviewed glossary and relational bindings provide the deterministic fallback. Native skill content is delivered through an owner-controlled named stage. A draft export conveys no approval to import new terms or enable automatic knowledge refresh. The managed MCP lab object and the independent OAuth service have separate authorization boundaries.
+
+The full dbt build, source archive, exact stage copies and dependency graph are bound to the same candidate. The builder loses release-scoped rights at handoff. A separate validator compares table fingerprints, document revisions, semantic results and native agent defaults. Delivery and readback confer no right to serve. The original critical set and an independent signed blind supplement must both satisfy the release policy. Both historical failed releases are excluded by the secure eligibility view.

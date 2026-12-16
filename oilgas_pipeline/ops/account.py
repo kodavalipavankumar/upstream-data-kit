@@ -83,6 +83,7 @@ def control_grants():
         role = "OILGAS_" + suffix
         yield f"GRANT USAGE ON DATABASE OILGAS_OPS TO ROLE {role};"
         yield f"GRANT USAGE ON SCHEMA {plane} TO ROLE {role};"
+    yield "GRANT USAGE ON WAREHOUSE OILGAS_PROD_QUERY_WH TO ROLE OILGAS_PROD_CONSUMER;"
     for table in ("ACTIVE_RELEASE", "RELEASE_OPERATIONS"):
         yield f"GRANT SELECT ON TABLE {plane}.{table} TO ROLE OILGAS_PROD_PROMOTE;"
     yield f"GRANT SELECT ON TABLE {plane}.HARNESS_POLICY TO ROLE OILGAS_VALIDATOR;"

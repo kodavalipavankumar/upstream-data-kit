@@ -21,3 +21,9 @@ python -m unittest discover -s tests
 The source ZIP command, `python make_zips.py codebase`, packages the checked Git index, including staged changes. The separate samples command reads local data. Keep sample archives private.
 
 The shared evaluation catalog omits protected questions. To replay protected evidence, point `OILGAS_VALIDATION_CATALOG` to the original full JSONL file outside the checkout. The loader checks its frozen digest. Historical audits in `oilgas_pipeline/docs/implementation` require the corresponding local plans, receipts and original source snapshots. They do not grant release approval.
+
+## Replacement releases
+
+R0007 and R0008 are isolated experimental candidates. The public-data inputs, seven reviewed revisions, eleven bindings, 18 semantic views and native skills travel with each graph. R0001 and R0002 remain ineligible. The protected route stays closed pending independent evaluation.
+
+See the [architecture](oilgas_pipeline/docs/architecture/SYSTEM_ARCHITECTURE.md) and [operator guide](oilgas_pipeline/docs/runbooks/OPERATIONS.md). With the private receipts present, run `python docs/implementation/verify_replacements.py` from `oilgas_pipeline` to reproduce the delivered graphs from Git. This command makes no Snowflake writes. The private evidence and evaluation catalog are excluded from Git.

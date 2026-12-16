@@ -137,6 +137,37 @@ def custody(cur, directory, manifest):
         manifest["inputs"]
     ) + len(manifest["rendered"]):
         raise PermissionError("extra sealed file")
-    role = "OILGAS_PROD_DEPLOY" if target.env == "PROD" else "OILGAS_DEV_CI"
-    cur.execute(f"GRANT READ ON STAGE {destination} TO ROLE {role}")
-    return dict(receipt, copy=copy_id, stage=destination, grant=cur.sfqid)
+    return dict(receipt, copy=copy_id, stage=destination)
+
+
+def allow_stage_read(admin, directory, manifest, proof):
+    """A managed schema grant belongs to its grant authority, separate from stage ownership."""
+    from ai.ci.semantic import Target
+    from ai.knowledge.succession import REPLACEMENTS
+
+    target = Target(manifest["environment"], manifest["release"])
+    stage = f"{target.db}.OPS.SEALED_{target.release}"
+    owner = "OILGAS_RELEASE_OWNER" if target.env == "PROD" else "OILGAS_DEV_AUTHOR"
+    reader = "OILGAS_PROD_DEPLOY" if target.env == "PROD" else "OILGAS_DEV_CI"
+    if (
+        admin.role != "ACCOUNTADMIN"
+        or target.release not in REPLACEMENTS
+        or proof.get("stage") != stage
+        or not proof.get("copy")
+        or proof != dict(inspect(directory, manifest), stage=stage, copy=proof["copy"])
+    ):
+        raise PermissionError("stage receipt")
+
+    def rights():
+        return {
+            (x["grantee_name"], x["privilege"])
+            for x in admin.rows("SHOW GRANTS ON STAGE " + stage)
+        }
+
+    if rights() != {(owner, "OWNERSHIP")}:
+        raise PermissionError("stage owner or grants")
+    admin.sql(f"GRANT READ ON STAGE {stage} TO ROLE {reader}")
+    granted = admin.cur.sfqid
+    if rights() != {(owner, "OWNERSHIP"), (reader, "READ")}:
+        raise PermissionError("stage read verification")
+    return dict(proof, grant=granted, verified=admin.cur.sfqid)
