@@ -147,7 +147,15 @@ def role_audit(r):
             denied = "_PROD" if suffix.startswith("DEV") else "_DEV"
             for grant in grants:
                 if (
-                    grant["granted_on"] in {"ROLE", "ACCOUNT"}
+                    grant["granted_on"] == "ROLE"
+                    or (
+                        grant["granted_on"] == "ACCOUNT"
+                        and not (
+                            suffix == "PROD_CONSUMER"
+                            and grant.get("privilege") == "USE AI FUNCTION AI_COMPLETE"
+                            and str(grant.get("grant_option", "")).lower() == "false"
+                        )
+                    )
                     or denied in grant["name"].partition(".")[0]
                     or grant["name"].startswith("OILGAS_OPS.CONTROL_PLANE")
                     and suffix in {"DEV_CI", "PROD_DEPLOY", "DEV_AUTHOR"}

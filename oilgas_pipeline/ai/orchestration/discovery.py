@@ -13,31 +13,20 @@ from ai.ci.render import read
 from ai.ci.semantic import views
 from ai.knowledge.catalog import Resolver
 from ai.orchestration.contracts import incident, mapped_water, production
+from ai.orchestration.capabilities import describe
 from ai.orchestration.explicit import ALLOWED
 from ai.orchestration.investigation import Measurement
 from ai.orchestration.planning import STRING, choice, items, record
 from ai.release.snapshot import canonical, digest
 
-# Reviewed measurement units in the DDL metric order. Fail on unknown or renamed fields.
-UNITS = {
-    "SV01": "total_oil_sm3:Sm3 total_water_sm3:Sm3 total_gas_sm3:Sm3 period_water_cut:fraction stream_hours:hours",
-    "SV03": "reported_interruption_hours:hours reported_hours:hours interruption_share:fraction reports:reports wells:wells",
-    "SV04": "max_md_m:m max_tvd_m:m distance_m:m reports:reports reports_with_sensors:reports",
-    "SV05a": "failure_records:records affected_reports:reports",
-    "SV05b": "total_samples:samples max_pressure_kpa:kPa max_daily_median_rop:m/h",
-    "SV06": "water_gal:US_gal median_gal:US_gal valid_wells:wells valid_disclosures:disclosures",
-    "SV07": "ingredient_records:records reported_mass_lb:lb disclosures:disclosures",
-    "SV08": "source_records:records produced_record_share:fraction disclosures:disclosures",
-    "SV09": "mapped_stage_count:stages avg_gap_hours:hours median_gap_hours:hours",
-    "SV10": "valid_samples:samples mean_brittleness_pct:percent",
-}
 
-
+# Legacy DEV regressions share the sealed planner's declared units.
 def inventory(target, manifest):
     if target.ai != manifest["namespace"] or target.release != manifest["release"]:
         raise PermissionError("foreign catalog")
     registry = read("agents/registry.yaml")
     definitions = views(target)
+    policies = read("orchestration/semantics.yaml")["views"]
     catalog = {}
     for name, pin in sorted(manifest["versions"].items()):
         if name not in ALLOWED:
@@ -46,17 +35,20 @@ def inventory(target, manifest):
             raise PermissionError("unpinned capability")
         cfg = registry[name]
 
-        def section(ddl, key):
-            return (
-                ddl.split("\n" + key + " (", 1)[1].split("\n)", 1)[0].strip()
-                if "\n" + key + " (" in ddl
-                else ""
-            )
-
         resources = {}
         for key in cfg["views"]:
             info = definitions[key]
-            units = dict(x.split(":") for x in UNITS.get(key, "").split())
+            policy = policies[key]
+            parsed = describe(info, policy)
+            units = {
+                k: unit
+                for k, unit in policy["measures"].items()
+                if unit != "undeclared"
+                and k not in policy.get("date_metrics", [])
+                and k not in policy.get("distinct_sum", {})
+                and k not in policy.get("disabled", {})
+                and not policy.get("identity")
+            }
             if not units.keys() <= info["metrics"].keys():
                 raise ValueError("metric drift")
             resources[key] = dict(
@@ -65,9 +57,9 @@ def inventory(target, manifest):
                 measures=units,
                 formulas=info["metrics"],
                 policy=info["description"],
-                dimensions=section(info["ddl"], "DIMENSIONS"),
-                facts=section(info["ddl"], "FACTS"),
-                relationships=section(info["ddl"], "RELATIONSHIPS"),
+                dimensions=parsed["dimensions"],
+                facts=parsed["facts"],
+                relationships=parsed["joins"],
             )
         catalog[name] = dict(
             version=pin,

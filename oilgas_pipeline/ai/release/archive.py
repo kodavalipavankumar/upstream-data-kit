@@ -42,7 +42,7 @@ def contents(directory, manifest):
             data = src.read_bytes()
             screen(rel, data)
             if sha256(data).hexdigest() != pin:
-                raise ValueError("unstable member")
+                raise ValueError("unstable member " + rel)
             payload[prefix + "/" + rel] = data
     if len(set(p.casefold() for p in payload)) != len(payload):
         raise ValueError("path collision")
@@ -110,14 +110,15 @@ def custody(cur, directory, manifest):
     """Separate owner session. Read back both trees after copying to a new owner-only stage."""
     from ai.release.delivery import readback
     from ai.ci.semantic import Target
-    from ai.knowledge.succession import REPLACEMENTS
+    from ai.knowledge.authorization import future, for_manifest
 
     target = Target(manifest["environment"], manifest["release"])
+    future(target)
+    for_manifest(manifest)
     role = "OILGAS_RELEASE_OWNER" if target.env == "PROD" else "OILGAS_DEV_AUTHOR"
     cur.execute("use secondary roles none")
     if (
         cur.execute("select current_role()").fetchone() != (role,)
-        or target.release not in REPLACEMENTS
         or manifest["state"] != "PACKAGED"
     ):
         raise PermissionError("custodian")
@@ -126,7 +127,17 @@ def custody(cur, directory, manifest):
     source = f"{target.db}.OPS.WORK_{target.release}"
     for kind, hashes in (("source", "inputs"), ("rendered", "rendered")):
         readback(cur, f"@{source}/{kind}", manifest[hashes])
-    cur.execute(f"CREATE STAGE {destination} ENCRYPTION=(TYPE='SNOWFLAKE_SSE')")
+    comment = ""
+    if target.env == "PROD":
+        from ai.release.handoff import owner_key
+
+        key = owner_key(digest(manifest), create=True)
+        comment = (
+            " COMMENT='receipt-v1:" + key.public_key().public_bytes_raw().hex() + "'"
+        )
+    cur.execute(
+        f"CREATE STAGE {destination} ENCRYPTION=(TYPE='SNOWFLAKE_SSE')" + comment
+    )
     cur.execute(
         f"COPY FILES INTO @{destination}/ FROM @{source}/ DETAILED_OUTPUT=TRUE"
     ).fetchall()
@@ -143,15 +154,16 @@ def custody(cur, directory, manifest):
 def allow_stage_read(admin, directory, manifest, proof):
     """A managed schema grant belongs to its grant authority, separate from stage ownership."""
     from ai.ci.semantic import Target
-    from ai.knowledge.succession import REPLACEMENTS
+    from ai.knowledge.authorization import future, for_manifest
 
     target = Target(manifest["environment"], manifest["release"])
+    future(target)
+    for_manifest(manifest)
     stage = f"{target.db}.OPS.SEALED_{target.release}"
     owner = "OILGAS_RELEASE_OWNER" if target.env == "PROD" else "OILGAS_DEV_AUTHOR"
     reader = "OILGAS_PROD_DEPLOY" if target.env == "PROD" else "OILGAS_DEV_CI"
     if (
         admin.role != "ACCOUNTADMIN"
-        or target.release not in REPLACEMENTS
         or proof.get("stage") != stage
         or not proof.get("copy")
         or proof != dict(inspect(directory, manifest), stage=stage, copy=proof["copy"])
@@ -166,8 +178,94 @@ def allow_stage_read(admin, directory, manifest, proof):
 
     if rights() != {(owner, "OWNERSHIP")}:
         raise PermissionError("stage owner or grants")
+    work = f"{target.db}.OPS.WORK_{target.release}"
+    if not any(
+        row["grantee_name"] == reader and row["privilege"] == "WRITE"
+        for row in admin.rows("SHOW GRANTS ON STAGE " + work)
+    ):
+        raise PermissionError("builder custody ended")
     admin.sql(f"GRANT READ ON STAGE {stage} TO ROLE {reader}")
     granted = admin.cur.sfqid
     if rights() != {(owner, "OWNERSHIP"), (reader, "READ")}:
         raise PermissionError("stage read verification")
     return dict(proof, grant=granted, verified=admin.cur.sfqid)
+
+
+def main():
+    """Independent stage custody between hosted runner phases."""
+    import argparse
+    import json
+    import os
+    from ai.ci.semantic import Target
+    from ai.knowledge.authorization import future
+    from ai.release.handoff import fetch
+    from ai.release.package import package, write_bundle
+    from ai.release.verify import reader_session
+    from ops.allowance import lease
+    from ops.session import session
+
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("directory", type=Path)
+    p.add_argument("action", choices=("prepare", "approve", "fetch"))
+    p.add_argument("--dbt", type=Path)
+    p.add_argument("--attempt", default=1, type=int)
+    p.add_argument("--restored", action="store_true")
+    args = p.parse_args()
+    if bool(args.dbt) != (args.action == "fetch"):
+        p.error("--dbt is the destination directory for fetch")
+    for path in (args.directory, args.dbt):
+        if path and (path.is_symlink() or path.resolve().is_relative_to(ROOT.parent)):
+            raise PermissionError("private delivery storage required")
+    env = os.environ
+    t = Target(env["DEPLOY_ENV"], env["RELEASE_ID"])
+    future(t)
+    if t.env != "PROD" and args.action == "fetch":
+        p.error("protected production handoff")
+    files, manifest = package(
+        t,
+        env["SNAPSHOT"],
+        env["AS_OF"],
+        commit=env["REVIEWED_SHA"],
+        corpus=env["CORPUS"],
+        thin=False,
+    )
+    if not args.directory.exists():
+        write_bundle(args.directory, files, manifest)
+    else:
+        if (args.directory / "candidate.json").read_bytes() != canonical(manifest):
+            raise PermissionError("changed archive")
+        inspect(args.directory, manifest)
+    op = f"archive-{t.env}-{t.release}-{args.action}"
+    proof = args.directory / "custody.json"
+    if args.action == "approve":
+        with (
+            lease(
+                op, "validation", binding=manifest["commit"], attempt=args.attempt
+            ) as hold,
+            session(
+                restored_snapshot=manifest["source"] if args.restored else None
+            ) as admin,
+        ):
+            admin.deadline = hold.deadline
+            result = allow_stage_read(
+                admin, args.directory, manifest, json.loads(proof.read_bytes())
+            )
+    else:
+        actor = "owner" if t.env == "PROD" else "dev_author"
+        with reader_session(actor, op, manifest, args.attempt) as (run, hold):
+            hold.check()
+            if args.action == "prepare":
+                result = custody(run.cur, args.directory, manifest)
+                with proof.open("xb") as out:
+                    out.write(canonical(result))
+            else:
+                result = dict(graph=fetch(run, t, manifest, args.directory, args.dbt))
+    print(
+        json.dumps(
+            dict(action=args.action, manifest=digest(manifest), receipt=digest(result))
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

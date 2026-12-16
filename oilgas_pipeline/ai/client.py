@@ -1,6 +1,7 @@
 """Explicit OAuth transport. No inherited administrator connection or automatic SQL execution."""
 
 import json
+import os
 import re
 from urllib.parse import quote
 import requests
@@ -20,9 +21,38 @@ class Snowflake:
         self.target = target
         self._token = token
 
-    def post(self, path, body):
-        if not path.startswith(("databases/", "cortex/analyst/")) or ".." in path:
-            raise ValueError("endpoint")
+    def post(self, path, body, *, hold=None):
+        from ops.allowance import request_lease
+
+        target = self.target
+        host = (
+            os.environ.get("SNOWFLAKE_HOST")
+            or os.environ.get("SNOWFLAKE_ACCOUNT", "").lower()
+            + ".snowflakecomputing.com"
+        )
+        if target.env != "DEV" or self.base != "https://" + host + "/api/v2/":
+            raise PermissionError("direct transport requires configured DEV account")
+        root = f"databases/{target.db}/schemas/AI_{target.release}/"
+        if path == "cortex/analyst/message":
+            view = body.get("semantic_view", "")
+            if not re.fullmatch(re.escape(target.ai) + r"\.[A-Z0-9_]+_SV", view):
+                raise PermissionError("foreign view")
+            feature = "analyst"
+        elif path == root + "mcp-servers/OILGAS_MCP_" + target.release:
+            feature = "agent"
+        elif re.fullmatch(
+            re.escape(root)
+            + r"agents/[A-Z0-9_]+/versions/VERSION%24(?:[2-9]|[1-9][0-9]+):run",
+            path,
+        ):
+            feature = "agent"
+        else:
+            raise PermissionError("unsupported endpoint")
+        with request_lease(feature, hold=hold) as lease:
+            lease.check()
+            return self._send(path, body)
+
+    def _send(self, path, body):
         headers = {
             "Authorization": "Bearer " + self._token,
             "X-Snowflake-Authorization-Token-Type": "OAUTH",

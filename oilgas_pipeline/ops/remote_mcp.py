@@ -4,7 +4,11 @@ from urllib.parse import parse_qs, urlsplit
 import re
 import yaml
 import requests
-from ai.mcp.contracts import connector
+from ai.mcp.contracts import (
+    connector,
+    resource as configured_resource,
+    synthetic_result,
+)
 
 CALLBACK = "https://identity.snowflake.com/oauth2/callback"
 
@@ -62,13 +66,30 @@ def authorize(v, t, origin, operator_key):
     """Authorize only the synthetic operator, inside the same Snowflake session."""
     if v.role != "OILGAS_DEV_VALIDATOR" or t.env != "DEV":
         raise PermissionError("connector scope")
+    if origin + "/mcp" != configured_resource():
+        raise PermissionError("unapproved operator destination")
+    try:
+        with requests.Session() as identity:
+            identity.trust_env = False
+            return _authorize(v, t, origin, operator_key, identity)
+    except requests.RequestException:
+        # Transport exceptions can include codes and state in URL query strings.
+        raise PermissionError("authorization transport failed") from None
+
+
+def _authorize(v, t, origin, operator_key, identity):
     grant = "OILGAS_TRAINING_DEV_" + t.release
     if v.con.is_pyformat:
         raise PermissionError("server-side binding required")
     url = v.sql("select system$start_user_oauth_flow('" + grant + "')").fetchone()[0]
     start = v.cur.sfqid
     account = urlsplit(url).hostname
-    identity = requests.Session()
+    if (
+        not account
+        or account != v.con.host.lower()
+        or not account.endswith(".snowflakecomputing.com")
+    ):
+        raise PermissionError("authorization account mismatch")
     # Dynamic clients start at a Snowflake account endpoint, then the identity broker.
     for host, path in (
         (None, "/oauth/start"),
@@ -85,8 +106,9 @@ def authorize(v, t, origin, operator_key):
         if (
             not trusted
             or current.scheme != "https"
-            or current.username
-            or current.password
+            or current.username is not None
+            or current.password is not None
+            or current.fragment
             or current.port
             or current.path != path
         ):
@@ -96,10 +118,15 @@ def authorize(v, t, origin, operator_key):
             raise PermissionError("interactive authentication required")
         url = redir.headers["Location"]
     location = urlsplit(url)
-    args = parse_qs(location.query)
+    args = parse_qs(location.query, keep_blank_values=True)
     if (
         location.scheme + "://" + location.netloc != origin
         or location.path != "/authorize"
+        or location.fragment
+        or not all(len(x) == 1 and x[0] for x in args.values())
+        or args.get("response_type") != ["code"]
+        or not args.get("client_id")
+        or args.get("scope", ["dev:training:read"]) != ["dev:training:read"]
         or args.get("redirect_uri") != [CALLBACK]
         or not args.get("state")
         or args.get("code_challenge_method") != ["S256"]
@@ -108,6 +135,7 @@ def authorize(v, t, origin, operator_key):
     ):
         raise PermissionError("unexpected authorization URL")
     with requests.Session() as s:
+        s.trust_env = False
         page = s.get(url, allow_redirects=False, timeout=20)
         handle = re.search(r'name="handle" value="([a-zA-Z0-9._~-]+)"', page.text)
         if page.status_code != 200 or not handle:
@@ -120,10 +148,13 @@ def authorize(v, t, origin, operator_key):
             allow_redirects=False,
         )
         dst = urlsplit(result.headers.get("location", ""))
-        response = parse_qs(dst.query)
+        response = parse_qs(dst.query, keep_blank_values=True)
         if (
             result.status_code != 303
             or dst.scheme + "://" + dst.netloc + dst.path != CALLBACK
+            or dst.fragment
+            or "error" in response
+            or not all(len(x) == 1 and x[0] for x in response.values())
             or response.get("state") != args["state"]
             or not response.get("code")
         ):
@@ -155,6 +186,60 @@ def authorize(v, t, origin, operator_key):
         return dict(start=start, finish="account callback")
 
 
+def verify_tools(t, answer):
+    """Match exact Server MCP calls to their native IDs, reviewed arguments and results."""
+    expected = {
+        "lookup_glossary": {"term": "TVD"},
+        "get_reference": {"doc_id": "depth-v1"},
+    }
+    pending = {}
+    seen = set()
+    if (
+        t.env != "DEV"
+        or answer.get("status") != "completed"
+        or any(answer.get(k) for k in ("error", "error_code", "warnings"))
+    ):
+        raise ValueError("incomplete connector run")
+    for block in answer["content"]:
+        kind = block["type"]
+        if kind in ("text", "thinking", "suggested_queries"):
+            continue
+        if kind not in ("tool_use", "tool_result"):
+            raise ValueError("unexpected connector output")
+        part = block[kind]
+        name = part.get("name", "")
+        tool = name.removeprefix("dev_training_")
+        key = part.get("tool_use_id")
+        if (
+            not key
+            or name != "dev_training_" + tool
+            or part.get("type") != "server_mcp"
+        ):
+            raise ValueError("unexpected connector tool")
+        if kind == "tool_use":
+            args = {k: v for k, v in part["input"].items() if k != "description"}
+            if (
+                key in seen
+                or tool not in expected
+                or expected.pop(tool) != args
+                or part.get("client_side_execute") is not False
+                or part.get("mcp_server_fqn") != t.ai + ".TRAINING_MCP"
+            ):
+                raise ValueError("unverified MCP tool input")
+            seen.add(key)
+            pending[key] = (name, synthetic_result(tool, args)["content"][0]["text"])
+        else:
+            referred, result = pending.pop(key, (None, None))
+            if (
+                name != referred
+                or part.get("status") != "success"
+                or part.get("content") != [{"type": "json", "json": {"result": result}}]
+            ):
+                raise ValueError("unverified MCP result")
+    if pending or expected:
+        raise ValueError("missing MCP execution")
+
+
 def exercise(admin, t, budget, origin, key, op):
     from contextlib import ExitStack
     from ops.runtime import principal
@@ -167,6 +252,7 @@ def exercise(admin, t, budget, origin, key, op):
     if (
         t.env != "DEV"
         or admin.role != "ACCOUNTADMIN"
+        or origin + "/mcp" != configured_resource()
         or not re.fullmatch("[a-z0-9_]+", op)
     ):
         raise PermissionError("isolated DEV")
@@ -224,24 +310,7 @@ def exercise(admin, t, budget, origin, key, op):
                     "Call lookup_glossary with term TVD and get_reference with doc_id depth-v1. Report both results.",
                     cap=350,
                 )
-                tools = [
-                    x["tool_result"]
-                    for x in reply["answer"].get("content", [])
-                    if "tool_result" in x
-                ]
-                if not all(
-                    any(
-                        name in tool.get("name", "")
-                        and tool["status"] == "success"
-                        and text in json.dumps(tool.get("content"))
-                        for tool in tools
-                    )
-                    for name, text in (
-                        ("lookup_glossary", "True vertical depth"),
-                        ("get_reference", "Measured depth follows the path."),
-                    )
-                ):
-                    raise ValueError("missing successful remote tools")
+                verify_tools(t, reply["answer"])
     if any(held(role) != baseline[role] for role in roles):
         raise PermissionError("connector grants")
     return auth

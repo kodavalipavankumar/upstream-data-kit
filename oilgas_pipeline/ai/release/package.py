@@ -1,7 +1,7 @@
 """Deterministic candidate packaging. Staging artifacts confer no serving authority."""
 
 from datetime import date
-from hashlib import sha256
+from hashlib import sha1, sha256
 import argparse
 import json
 from pathlib import Path
@@ -61,6 +61,7 @@ def sources():
         "dbt/profiles.yml",
         "dbt/dbt_project.yml",
         "requirements.txt",
+        "requirements.lock",
         "load_snowflake.py",
         "schema_design/results/keys.json",
     ):
@@ -80,18 +81,21 @@ def checkout(commit):
     ):
         raise ValueError("clean exact checkout required")
     git("merge-base", "--is-ancestor", commit, "refs/remotes/origin/main")
-    tracked = set(git("ls-files").splitlines())
+    # One tree walk, not hundreds of git-show processes. Only ordinary files
+    # are admissible. Hash raw bytes including LF/CRLF using Git blob framing.
+    tracked = {}
+    for record in git("ls-tree", "-rz", commit, "--", "oilgas_pipeline").split("\0"):
+        if not record:
+            continue
+        header, path = record.split("\t", 1)
+        mode, kind, oid = header.split()
+        if mode in {"100644", "100755"} and kind == "blob":
+            tracked[path] = oid
     for rel, expected in sources().items():
         path = "oilgas_pipeline/" + rel
-        if (
-            path not in tracked
-            or sha_bytes(
-                subprocess.check_output(
-                    ["git", "show", commit + ":" + path], cwd=ROOT.parent
-                )
-            )
-            != expected
-        ):
+        data = (ROOT / rel).read_bytes()
+        obj = sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False)
+        if tracked.get(path) != obj.hexdigest() or sha_bytes(data) != expected:
             raise ValueError("unmatched source " + path)
 
 
@@ -207,7 +211,8 @@ def package(
 ):
     from ai.knowledge.succession import REPLACEMENTS, contract, ontology
 
-    governed = target.release in REPLACEMENTS and not thin
+    signed = not thin and int(target.release[1:]) > 8
+    governed = not thin and (target.release in REPLACEMENTS or signed)
     if mode not in ("manual", "sql", "dbt") or (
         mode != "dbt" and (target.env != "DEV" or not (thin or governed))
     ):
@@ -223,12 +228,26 @@ def package(
     if date.fromisoformat(as_of).isoformat() != as_of:
         raise ValueError("as_of")
     rid = target.release
-    if governed:
+    mapping = None
+    if signed:
+        from ai.knowledge.authorization import from_environment
+        from ai.orchestration.capabilities import build
+
+        review, policy = from_environment(
+            target, source=snapshot, as_of=as_of, commit=commit, corpus=corpus
+        )
+        mapping = review["ontology"]
+        capabilities = build(target, source=ROOT)
+    elif governed:
         policy = contract(target, snapshot, corpus, as_of)
-    files = render(target, thin=thin, native_skills=governed)
+    files = render(target, thin=thin, native_skills=governed, ontology=mapping)
     if governed:
         files["knowledge/authorization.json"] = canonical(policy).decode()
-        files["knowledge/ontology.json"] = canonical(ontology(target)).decode()
+        files["knowledge/ontology.json"] = canonical(
+            mapping or ontology(target)
+        ).decode()
+        if signed:
+            files["knowledge/capabilities.json"] = canonical(capabilities).decode()
         if rid == "R0008":
             for path in list(files):
                 if path == "agents/master_orchestrator/agent_spec.yaml":
@@ -250,6 +269,13 @@ def package(
         "as_of": as_of,
         "enable_corpus": not thin,
     }
+    if signed:
+        config.update(
+            review_digest=policy["authority"],
+            approved_terms=[t["term_id"] for t in mapping["terms"]],
+            capability_digest=digest(capabilities),
+            native_dbt_version=version,
+        )
     if commit:
         files["snapshot.sql"] = template(
             "release/snapshot.sql",
@@ -332,6 +358,15 @@ def verify(directory, expected):
 
 
 def write_bundle(directory, files, manifest):
+    if {k: sha_bytes(body.encode()) for k, body in files.items()} != manifest[
+        "rendered"
+    ]:
+        raise ValueError("modified candidate")
+    if any(
+        not re.fullmatch(r"[A-Za-z0-9_-][\w.-]*(?:/[\w-][\w.-]*)*", rel, re.ASCII)
+        for rel in files
+    ):
+        raise ValueError("unsafe candidate output path")
     directory.mkdir(parents=True, exist_ok=False)
     for rel, body in files.items():
         path = directory / "rendered" / rel

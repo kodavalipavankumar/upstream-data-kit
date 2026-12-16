@@ -81,8 +81,14 @@ def grants(a, t, permissions):
                     "SEMANTIC VIEW",
                     "AGENT",
                     "TABLE",
+                    "VIEW",
                     "STAGE",
                     "SCHEMA",
+                )
+                or kind == "VIEW"
+                and (
+                    privilege != "SELECT"
+                    or obj != t.schema("KNOWLEDGE") + ".APPROVED_DOCUMENT_REVISIONS"
                 )
                 or not re.fullmatch(r"[A-Z0-9_.(), ]+", obj)
                 or not any(

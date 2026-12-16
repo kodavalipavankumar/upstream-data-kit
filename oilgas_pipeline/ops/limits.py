@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 import json
+import os
 import time
 import re
 import sqlite3
@@ -119,11 +120,20 @@ class Budget:
             db.close()
 
     def exposure(self, db):
+        if getattr(self, "pooled", False):
+            return self.tally(db), dict.fromkeys(CAPS, self.limit)
+        return self.tally(db, self.limit)
+
+    @staticmethod
+    def tally(db, limit=None):
+        """Use a single ledger for legacy reservations and per-call leases."""
         totals = dict(
             db.execute(
                 "select category,sum(amount) from reservations group by category"
             )
         )
+        if any(k not in CAPS or type(v) is not int or v < 1 for k, v in totals.items()):
+            raise PermissionError("invalid reservation history")
         caps = CAPS
         db.execute(
             "create table if not exists metered_windows (cutoff integer primary key, original integer, estimate integer, evidence text)"
@@ -148,8 +158,9 @@ class Budget:
             totals["warehouse"] -= original - estimate
             # After a measured settlement, unused estimates are fungible within
             # the original pooled spend. Preserve the dedicated monitor cap.
-            caps = dict.fromkeys(CAPS, self.limit)
-            caps["warehouse"] = min(CAPS["warehouse"], self.limit)
+            if limit is not None:
+                caps = dict.fromkeys(CAPS, limit)
+                caps["warehouse"] = min(CAPS["warehouse"], limit)
         if db.execute(
             "select 1 from sqlite_master where type='table' and name='service_settlements'"
         ).fetchone():
@@ -168,8 +179,14 @@ class Budget:
                 ):
                     raise ValueError("invalid service settlement")
                 totals[category] -= original - estimate
-        if getattr(self, "pooled", False):
-            caps = dict.fromkeys(CAPS, self.limit)
+        if db.execute(
+            "select 1 from sqlite_master where type='table' and name='spend_leases'"
+        ).fetchone():
+            from ops.settlement import apply_settlements
+
+            apply_settlements(db, totals)
+        if limit is None:
+            return totals
         return totals, caps
 
     def reconcile_idle(self, r):
@@ -178,6 +195,10 @@ class Budget:
             raise PermissionError("monitor authority")
         with self.connection() as db:
             db.execute("begin immediate")
+            if db.execute(
+                "select 1 from sqlite_master where name='spend_leases'"
+            ).fetchone():
+                raise PermissionError("use rolling monitor settlement")
             totals, _ = self.exposure(db)
             original, last = db.execute(
                 "select sum(amount),max(rowid) from reservations where category='warehouse'"
@@ -235,7 +256,7 @@ class Budget:
                 (original, estimate, r.cur.sfqid),
             )
 
-    def reserve(self, operation, category, amount):
+    def reserve(self, operation, category, amount, *, feature=None, binding=None):
         if (
             not re.fullmatch("[A-Za-z0-9_-]{1,80}", operation)
             or category not in CAPS
@@ -245,8 +266,32 @@ class Budget:
             raise ValueError("invalid reservation")
         if (self.expires - datetime.now(timezone.utc)).total_seconds() < 3600:
             raise PermissionError("trial too close to expiration")
+        if (
+            self.path.resolve()
+            in {OUT / "continuation.sqlite", OUT / "allowance.sqlite"}
+            or os.environ.get("OILGAS_ALLOWANCE_DB")
+            or os.environ.get("GITHUB_ACTIONS") == "true"
+            and getattr(self, "pooled", False)
+        ):
+            from ops.allowance import _path, reserve
+
+            if self.path.resolve() != _path("DB"):
+                raise PermissionError("wrong allowance database")
+            default = {"inference": "agent", "index": "search"}.get(category, category)
+            return reserve(
+                operation,
+                feature or default,
+                binding=binding or os.environ.get("OILGAS_ALLOWANCE_BINDING"),
+                category=category,
+                minimum=amount,
+                legacy_limit=self.limit,
+            )
         with self.connection() as db:
             db.execute("begin immediate")
+            if db.execute(
+                "select 1 from sqlite_master where name='spend_leases'"
+            ).fetchone():
+                raise PermissionError("shared allowance required")
             totals, caps = self.exposure(db)
             if (
                 sum(totals.values()) + amount > self.limit

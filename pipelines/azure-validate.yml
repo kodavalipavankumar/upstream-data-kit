@@ -14,7 +14,7 @@ steps:
     set -euo pipefail
     python3.12 -m venv "$AGENT_TEMPDIRECTORY/verify-$BUILD_BUILDID"
     source "$AGENT_TEMPDIRECTORY/verify-$BUILD_BUILDID/bin/activate"
-    python -m pip install -r requirements.txt
+    python -m pip install --require-hashes -r requirements.lock
     dbt deps --project-dir dbt --profiles-dir dbt --target local
     python -m ai.ci.check
     python -m unittest discover -s tests

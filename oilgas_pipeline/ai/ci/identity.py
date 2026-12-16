@@ -42,6 +42,31 @@ def validate(claims, env, job):
         raise PermissionError("WIF claim mismatch")
 
 
+def dispatch(claims, env, job):
+    import re
+
+    validate(claims, env, job)
+    owner, repo = env["GITHUB_REPOSITORY"].split("/")
+    oid, rid = env["GITHUB_REPOSITORY_OWNER_ID"], env["GITHUB_REPOSITORY_ID"]
+    if not all(
+        re.fullmatch("[1-9][0-9]*", v)
+        for v in (oid, rid, env["GITHUB_RUN_ID"], env["GITHUB_RUN_NUMBER"])
+    ):
+        raise PermissionError("unbound repository")
+    subject = f"repo:{owner}@{oid}/{repo}@{rid}:ref:refs/heads/{JOBS[job][1]}"
+    if (
+        claims.get("sub") != subject
+        or claims.get("workflow_sha") != env["GITHUB_SHA"]
+        or claims.get("run_id") != env["GITHUB_RUN_ID"]
+        or claims.get("run_number") != env["GITHUB_RUN_NUMBER"]
+        or claims.get("run_attempt") != "1"
+        or env.get("GITHUB_RUN_ATTEMPT") != "1"
+        or not re.fullmatch("[a-f0-9]{40}", env["GITHUB_SHA"])
+        or claims.get("runner_environment") != "github-hosted"
+    ):
+        raise PermissionError("untrusted dispatch")
+
+
 def verify(token, env, job):
     import jwt
 
@@ -57,5 +82,5 @@ def verify(token, env, job):
         issuer="https://token.actions.githubusercontent.com",
         options={"require": ["exp", "iat", "nbf", "sub"]},
     )
-    validate(claims, env, job)
+    dispatch(claims, env, job)
     return token

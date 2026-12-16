@@ -45,11 +45,13 @@ def readback(cur, stage, expected):
 class Candidate:
     """Trusted caller supplies reviewed local package, verified snapshot and disposable schema."""
 
-    def __init__(self, cur, manifest, directory, approved_snapshot):
+    def __init__(self, cur, manifest, directory, approved_snapshot, *, hold=None):
         self.t = Target(manifest["environment"], manifest["release"])
-        if self.t.release in ("R0001", "R0002"):
-            raise PermissionError("immutable historical release")
+        from ai.knowledge.authorization import future
+
+        future(self.t)
         self.cur = cur
+        self.hold = hold
         if (
             (self.t.env == "PROD" and not manifest["config"]["enable_corpus"])
             or manifest["state"] != "PACKAGED"
@@ -94,6 +96,12 @@ class Candidate:
         self.staged = False
 
     def run(self, step, sql):
+        if self.hold is not None and step not in {
+            "cleanup_inventory",
+            "suspend_indexing",
+            "suspend_serving",
+        }:
+            self.hold.check()
         status = "FAILED"
         try:
             self.cur.execute(sql)
@@ -140,7 +148,7 @@ class Candidate:
     def verify_snapshot(self):
         """Resume only an exact full snapshot, before any candidate DDL is retried."""
         if (
-            (self.t.env != "DEV" and self.t.release not in ("R0007", "R0008"))
+            (self.t.env != "DEV" and not self.manifest["config"].get("review_digest"))
             or self.staged
             or self.journal.stat().st_size
         ):
@@ -181,7 +189,7 @@ class Candidate:
         if digest(corpus) != self.manifest["corpus"] or not corpus:
             raise ValueError("reviewed corpus mismatch")
         if "knowledge/authorization.json" in self.manifest["rendered"]:
-            from ai.knowledge.succession import validate_glossary
+            from ai.knowledge.authorization import for_manifest, validate_glossary
             from ops.session import records
             from ai.release.archive import inspect
 
@@ -192,7 +200,8 @@ class Candidate:
                         "verify_glossary",
                         "select * from " + self.t.schema("KNOWLEDGE") + ".GLOSSARY",
                     )
-                )
+                ),
+                for_manifest(self.manifest)["ontology"],
             )
             stage = f"@{self.t.db}.OPS.SEALED_{self.t.release}/rendered"
             readback(self.cur, stage, self.manifest["rendered"])

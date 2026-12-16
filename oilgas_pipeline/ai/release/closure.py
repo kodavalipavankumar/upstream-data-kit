@@ -25,6 +25,50 @@ CORE = {
 ROOT_AGENT = "MASTER_ORCHESTRATOR"
 
 
+def specialists():
+    configured = set(read("agents/registry.yaml")) - {"DATA_STEWARD_AGENT"}
+    if not CORE <= configured:
+        raise ValueError("incomplete specialist registry")
+    return configured
+
+
+def physical(target, dbt, files):
+    """Expected release-owned objects, derived from materializations and specs."""
+    kinds = {
+        "seed": "TABLE",
+        "table": "TABLE",
+        "view": "VIEW",
+        "semantic_view": "SEMANTIC_VIEW",
+    }
+    objects = {target.ai + ".ORIGINALS": "STAGE"}
+
+    def add(name, kind):
+        if name in objects or not re.fullmatch(
+            rf"OILGAS_(?:GOLD|SILVER)_{target.env}\.[A-Z0-9_]+_{target.release}\.[A-Z0-9_]+",
+            name,
+        ):
+            raise ValueError("duplicate or foreign object")
+        objects[name] = kind
+
+    for node in dbt["nodes"].values():
+        if node["resource_type"] in {"model", "seed"}:
+            add(node["relation_name"].upper(), kinds[node["config"]["materialized"]])
+    for path, body in files.items():
+        if path.endswith("/agent_spec.yaml"):
+            add(target.ai + "." + path.split("/")[1].upper(), "CORTEX_AGENT")
+        elif path.startswith("search/"):
+            add(target.ai + "." + Path(path).stem.upper(), "CORTEX_SEARCH_SERVICE")
+        elif path.startswith("tools/"):
+            name = target.ai + "." + Path(path).stem.upper()
+            match = re.match(
+                r"create (function|procedure) " + re.escape(name) + r"\(", body, re.I
+            )
+            if not match:
+                raise ValueError("unscoped tool")
+            add(name, match[1].upper())
+    return objects
+
+
 def order(edges):
     missing = {x for values in edges.values() for x in values} - edges.keys()
     if missing:
@@ -42,6 +86,7 @@ def order(edges):
 def resolve(files, manifest, dbt, executed=None):
     """Use trusted package inputs, never infer an approved table from a name prefix."""
     t = Target(manifest["environment"], manifest["release"])
+    signed = int(t.release[1:]) > 8
     if not manifest["config"]["enable_corpus"] or not manifest["corpus"]:
         raise ValueError("thin candidate")
     expected, base = package(
@@ -51,9 +96,12 @@ def resolve(files, manifest, dbt, executed=None):
         thin=False,
         corpus=manifest["corpus"],
         mode=manifest["mode"],
+        commit=manifest["commit"] if signed else None,
+        version=manifest["config"].get("native_dbt_version") if signed else None,
     )
     if (
-        any(files.get(k) != v for k, v in expected.items())
+        (signed and (base != manifest or files != expected))
+        or any(files.get(k) != v for k, v in expected.items())
         or files.keys() - expected.keys() - {"dbt.sql", "snapshot.sql"}
         or {p: sha_bytes(b.encode()) for p, b in files.items()} != manifest["rendered"]
         or any(manifest[k] != base[k] for k in ("graph", "config", "inputs", "mode"))
@@ -129,7 +177,7 @@ def resolve(files, manifest, dbt, executed=None):
         "ai/knowledge/retrieval_policies.yaml"
     ]
     edges["retrieval-policy"] = []
-    agents, linked = set(), set()
+    agents, linked, scopes = set(), set(), {}
     skills = {
         k.split("/")[-2]: h
         for k, h in manifest["inputs"].items()
@@ -160,10 +208,14 @@ def resolve(files, manifest, dbt, executed=None):
                 ):
                     raise ValueError("unverified native skill")
                 native[code] = location
+                scopes.setdefault(code, []).append(name)
+            if signed and not native:
+                raise ValueError("unbound native skill")
             for code, h in skills.items():
                 if (
                     code in native
-                    or skill(code) in spec["instructions"]["orchestration"]
+                    or not signed
+                    and skill(code) in spec["instructions"]["orchestration"]
                 ):
                     node = "skill/" + code
                     hashes[node] = h
@@ -174,19 +226,27 @@ def resolve(files, manifest, dbt, executed=None):
                     a["name"]
                     for a in spec["tool_resources"]["specialists"]["subagents"]
                 }
-    wanted = CORE | {ROOT_AGENT}
+    core = specialists() if signed else CORE
+    wanted = core | {ROOT_AGENT}
     if t.env == "DEV":
         wanted.update({"OILGAS_FLAT", "TOOLSET_AGENT"})
-    if agents != wanted or linked != {t.ai + "." + a for a in CORE}:
+    if agents != wanted or linked != {t.ai + "." + a for a in core}:
         raise ValueError("specialist coverage")
     resolved_views = views(t)
-    for a in CORE:
+    configured = read("agents/registry.yaml")
+    if signed:
+        from ai.orchestration.capabilities import registry
+
+        configured = registry(t)
+    all_views = {v["name"] for v in resolved_views.values()}
+    for a in core:
         key = t.ai + "." + a
-        cfg = read("agents/registry.yaml")[a]
-        if not {resolved_views[s]["name"] for s in cfg["views"]} <= set(edges[key]):
+        cfg = configured[a]
+        expected = {resolved_views[s]["name"] for s in cfg["views"]}
+        if expected != (all_views & set(edges[key])):
             raise ValueError("missing specialist view")
     if "knowledge/authorization.json" in files:
-        for rel in ("knowledge/authorization.json", "knowledge/ontology.json"):
+        for rel in sorted(k for k in files if k.startswith("knowledge/")):
             hashes[rel] = manifest["rendered"][rel]
             edges[rel] = []
             edges["retrieval-policy"].append(rel)
@@ -198,7 +258,26 @@ def resolve(files, manifest, dbt, executed=None):
     bound = {}
     for k in ordered:
         bound[k] = digest([k, hashes[k], {d: bound[d] for d in edges[k]}])
+    extra = {}
+    if signed:
+        from ai.ci.full import verified_queries
+
+        metadata = json.loads(files["knowledge/authorization.json"])
+        if executed is not None and not executed.get("invocation_id"):
+            raise ValueError("missing invocation")
+        extra = dict(
+            review_digest=metadata["authority"],
+            review_expires=metadata["expires"],
+            capability_digest=hashes["knowledge/capabilities.json"],
+            inventory=physical(t, dbt, files),
+            specialists=sorted(core),
+            examples={key: digest(sql) for key, sql in verified_queries(t).items()},
+            skill_scopes={key: sorted(value) for key, value in scopes.items()},
+            revisions=metadata["revisions"],
+            invocation_id=executed["invocation_id"] if executed else None,
+        )
     return {
+        **extra,
         "environment": t.env,
         "release": t.release,
         "agents": sorted(agents),
@@ -218,11 +297,69 @@ def validate_observed(graph, observed, expected):
     """Readbacks must originate with the independent validator, never the candidate."""
     if graph["environment"] != "PROD" or not graph["commit"] or not graph["build"]:
         raise ValueError("unexecuted graph")
-    if set(graph["agents"]) != CORE | {ROOT_AGENT} or set(
+    t = Target("PROD", graph["release"])
+    signed = int(t.release[1:]) > 8
+    core = set(graph["specialists"]) if signed else CORE
+    if not CORE <= core:
+        raise ValueError("missing required specialists")
+    if set(graph["agents"]) != core | {ROOT_AGENT} or set(
         order(graph["dependencies"])
     ) != set(graph["definitions"]):
         raise ValueError("incomplete production graph")
-    t = Target("PROD", graph["release"])
+    if signed:
+        from datetime import date, datetime, timezone
+
+        if (
+            not graph["invocation_id"]
+            or observed["review_expires"] != expected["review_expires"]
+            or graph["review_expires"] != observed["review_expires"]
+            or date.fromisoformat(graph["review_expires"])
+            < datetime.now(timezone.utc).date()
+            or graph["capability_digest"]
+            != graph["definitions"]["knowledge/capabilities.json"]
+            or graph["review_digest"] != graph["config"]["review_digest"]
+            or graph["capability_digest"] != graph["config"]["capability_digest"]
+            or observed["inventory"] != graph["inventory"]
+            or expected["inventory"] != graph["inventory"]
+            or expected["graph"] != digest(graph)
+            or expected["build"] != graph["build"]
+            or observed["bindings"] != graph["definitions"]["knowledge/ontology.json"]
+            or set(observed["ddl"]) != graph["inventory"].keys()
+            or observed["documents"] != graph["revisions"]
+            or observed["skill_scopes"] != graph["skill_scopes"]
+            or not graph["skill_scopes"]
+            or observed["policies"]["review"] != graph["review_digest"]
+            or observed["policies"]["capabilities"] != graph["capability_digest"]
+        ):
+            raise ValueError("physical inventory or knowledge drift")
+        examples = graph["examples"]
+        from ai.release.bronze import inputs
+
+        if (
+            not examples
+            or set(observed["examples"]) != set(examples)
+            or observed["policies"]["bronze"]["local"]
+            != graph["config"]["source_snapshot"]
+            or sorted(observed["policies"]["bronze"]["relations"]) != inputs(graph)
+            or any(
+                v["agrees"] is not True
+                or not v["query"]
+                or v["definition"] != examples[k]
+                or v["count"] < 1
+                for k, v in observed["examples"].items()
+            )
+            or set(observed["policies"]["curated"])
+            != {n for n, kind in graph["inventory"].items() if kind == "TABLE"}
+            or sorted(
+                h for entry in observed["search"].values() for h in entry["probes"]
+            )
+            != graph["revisions"]
+            or not all(
+                entry["probes"] and all(entry["probes"].values())
+                for entry in observed["search"].values()
+            )
+        ):
+            raise ValueError("unverified search, tables or semantic examples")
     regenerated = {}
     for key in order(graph["dependencies"]):
         regenerated[key] = digest(
@@ -238,7 +375,7 @@ def validate_observed(graph, observed, expected):
         v
         for v in graph["dependencies"][t.ai + "." + ROOT_AGENT]
         if not v.startswith("skill/")
-    } != {t.ai + "." + v for v in CORE}:
+    } != {t.ai + "." + v for v in core}:
         raise ValueError("router dependencies")
     if observed["graph"] != digest(graph) or observed["build"] != graph["build"]:
         raise ValueError("wrong release")
@@ -258,9 +395,17 @@ def validate_observed(graph, observed, expected):
         or observed["dependencies"] != graph["dependencies"]
     ):
         raise ValueError("dependency drift")
-    services = {k for k in graph["definitions"] if k.endswith("_DOC_SEARCH")}
+    services = (
+        {n for n, kind in graph["inventory"].items() if kind == "CORTEX_SEARCH_SERVICE"}
+        if signed
+        else {
+            t.ai + "." + entry[0]
+            for entry in read("search/service_registry.yaml").values()
+        }
+    )
     if (
-        len(services) != len(read("search/service_registry.yaml"))
+        not services
+        or not services <= graph["definitions"].keys()
         or set(observed["search"]) != services
         or not all(
             s["corpus"] == graph["corpus"] and s["ready"] is True and s["query_id"]
@@ -279,9 +424,15 @@ def validate_observed(graph, observed, expected):
     ):
         if not observed[field] or observed[field] != expected[field]:
             raise ValueError(field + " drift")
-    semantic = {v["name"] for v in views(t).values()}
-    if not semantic <= set(observed["ddl"]) or any(
-        not re.fullmatch("[0-9a-f]{64}", observed["ddl"][k]) for k in semantic
+    semantic = (
+        {n for n, kind in graph["inventory"].items() if kind == "SEMANTIC_VIEW"}
+        if signed
+        else {v["name"] for v in views(t).values()}
+    )
+    if (
+        not semantic
+        or not semantic <= set(observed["ddl"])
+        or any(not re.fullmatch("[0-9a-f]{64}", observed["ddl"][k]) for k in semantic)
     ):
         raise ValueError("semantic coverage")
     if set(observed["versions"]) != set(expected["versions"]) or any(

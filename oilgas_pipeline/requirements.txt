@@ -21,3 +21,9 @@ jsonschema==4.26.0
 requests==2.34.2
 PyJWT==2.15.1
 cryptography==50.0.2
+
+# Reviewed explicit serving adapter and generated SQL parser
+uvicorn==0.57.0
+h11==0.16.0
+click==8.5.1
+sqlglot==30.40.0

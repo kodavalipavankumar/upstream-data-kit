@@ -48,13 +48,14 @@ def endpoint(job):
     return job["experiment"] + "_" + name
 
 
-def variants(t, arm, model=BASE):
+def variants(t, arm, model=BASE, *, ontology=None):
     if t.env != "DEV" or arm not in ("E1", "E2", "E3", "E4", "E5", "E6", "ALT"):
         raise PermissionError("isolated DEV arms")
     files = render(
         t,
         experiment="E5" if arm == "ALT" else arm,
         model=ALTERNATIVE if arm == "ALT" else model,
+        ontology=ontology,
     )
     raw = {
         p.split("/")[1].upper(): yaml.safe_load(spec)
@@ -85,12 +86,12 @@ def variants(t, arm, model=BASE):
     return result
 
 
-def install(run, t, arm, attempt):
+def install(run, t, arm, attempt, *, ontology=None):
     from ops.trial_agents import deploy
 
     existing = {x["name"] for x in run.rows("show agents in schema " + t.ai)}
     versions = {}
-    for name, spec in variants(t, arm).items():
+    for name, spec in variants(t, arm, ontology=ontology).items():
         if name in existing:
             rows = run.rows("show versions in agent " + t.ai + "." + name)
             (current,) = [r for r in rows if str(r["is_default"]).lower() == "true"]

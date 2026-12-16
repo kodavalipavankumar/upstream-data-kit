@@ -1,0 +1,104 @@
+version: 1
+# No extra authority is implicit in semantic inventory. New signed release
+# commits may add entries by release, then existing specialist, with "views"
+# (previously unassigned IDs) and "purpose" (narrow source-specific remit).
+bindings_by_release: {}
+# Units are explicit. Undeclared source units cannot participate in conversions or ratios.
+# The population narrows any query in addition to metric-specific conditions in the DDL.
+views:
+  SV01:
+    grain: monthly wellbore
+    dates: [month_start_date]
+    minimum_grain: month
+    measures: {total_oil_sm3: Sm3, total_gas_sm3: Sm3, total_water_sm3: Sm3, period_water_cut: fraction, stream_hours: hours, last_producing_month: month}
+    date_metrics: [last_producing_month]
+    rates: [[total_oil_sm3, stream_hours], [total_gas_sm3, stream_hours], [total_water_sm3, stream_hours]]
+  SV02:
+    grain: wellbore day and flow kind
+    dates: [prod_date]
+    measures: {produced_oil: undeclared, injected_water: undeclared, produced_water: undeclared, produced_gas: undeclared}
+  SV03:
+    grain: coded activity interval per report
+    dates: [report_date]
+    numbers: [seq]
+    documents: {operations: pdf_doc_id}
+    measures: {reported_interruption_hours: hours, reported_hours: hours, interruption_share: fraction, reports: reports, wells: wells}
+  SV04:
+    grain: daily drilling report
+    dates: [report_date]
+    documents: {operations: pdf_doc_id}
+    measures: {max_md_m: m, max_tvd_m: m, distance_m: m, reports: reports, reports_with_sensors: reports}
+  SV05a:
+    grain: report and failure sequence
+    dates: [report_date]
+    numbers: [seq]
+    documents: {operations: pdf_doc_id}
+    measures: {failure_records: records, affected_reports: reports}
+  SV05b:
+    grain: selected daily well log
+    dates: [day_utc]
+    measures: {total_samples: samples, max_pressure_kpa: kPa, max_daily_median_rop: m/h}
+  SV06:
+    grain: valid dated disclosure
+    dates: [job_start_date, job_end_date]
+    numbers: [job_year]
+    required_filters: [in_scope]
+    measures: {water_gal: US gal, median_gal: US gal, valid_wells: wells, valid_disclosures: filings}
+  SV07:
+    grain: non-placeholder dated ingredient record
+    numbers: [job_year]
+    booleans: [is_placeholder]
+    required_filters: [in_scope]
+    # Corroborate the native aggregate against the documented distinct reporting grain.
+    distinct_sum:
+      reported_mass_lb:
+        key: [disclosure_id, purpose_id, ingredients_id, ingredient_name]
+        fact: mass_ingredient_lb
+        filters: [{field: ingredients_id, op: is not null, value: ""}, {field: is_placeholder, op: "=", value: "false"}]
+    measures: {ingredient_records: records, reported_mass_lb: lb, disclosures: disclosures}
+  SV08:
+    grain: valid dated reported source record
+    numbers: [job_year]
+    required_filters: [in_scope]
+    measures: {source_records: records, produced_record_share: fraction, disclosures: disclosures}
+  SV09:
+    grain: monitored well and stage
+    dates: [stage_date]
+    timestamps: [stage_start_utc]
+    numbers: [stage]
+    measures: {mapped_stage_count: stages, avg_gap_hours: hours, median_gap_hours: hours}
+  SV10:
+    grain: rock sample at measured depth
+    numbers: [inc_deg, depth_md_ft]
+    numeric_units: {inc_deg: degrees, depth_md_ft: ft}
+    measures: {valid_samples: samples, mean_brittleness_pct: percent}
+  SV11:
+    grain: document
+    dates: [report_date]
+    measures: {documents: documents, ocr_locations: locations}
+  SV12:
+    grain: matched well and disclosure
+    dates: [job_start_date, job_end_date]
+    required_filters: [in_scope]
+    identity: [well_key, disclosure_id]
+    measures: {job_proxy_gal: US gal/stage, job_gallons: US gal, mapped_count: stages}
+  SV13:
+    grain: rig hole day
+    dates: [report_day]
+    measures: {recorded_seconds: seconds, peak_spp_psi: psi}
+  SV14:
+    grain: core plug
+    numbers: [depth]
+    numeric_units: {depth: undeclared}
+    measures: {plug_count: plugs, median_porosity: undeclared, median_horizontal: undeclared}
+  SV15:
+    grain: gas sample
+    dates: [sampling_date]
+    measures: {samples: samples, reported_species: species, median_methane: undeclared}
+  SV16a:
+    grain: quality check per dataset
+    identity: [dataset, check_name]
+    measures: {flagged: rows, checked: rows}
+  SV16b:
+    grain: source classification and status
+    measures: {file_count: files}

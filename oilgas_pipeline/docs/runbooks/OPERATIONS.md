@@ -1,5 +1,86 @@
 # Operator runbook
 
+## Signed future releases and the authenticated API
+
+This section governs new candidates. Historical commands further down reproduce previous experiments only. Do not use those experiments for serving, approval, or recovery. The production path is on hold until both the personal trial admission checks and the independent release gates pass.
+
+### Build and private bindings
+
+Use a clean checkout of a reviewed commit, Python 3.12 and a new virtual environment. From `oilgas_pipeline` run the following checks.
+
+~~~sh
+python -m pip install --require-hashes -r requirements.lock
+dbt deps --target local --project-dir dbt --profiles-dir dbt
+python -m ai.ci.check
+python -m unittest discover -s tests
+python -m ai.ci.targets
+python -m ops.export --index --history
+~~~
+
+Regenerate the universal Python lock from reviewed direct pins with `uv pip compile requirements.txt --universal --python-version 3.12 --generate-hashes --no-header --no-annotate --no-emit-index-url -o requirements.lock` and audit it before review. Keep the dbt and Worker package locks in the same revision. Build the local DuckDB target in a new analysis database by setting `OILGAS_LOCAL_DB` then running `dbt build --target local` from dbt with the registered Parquet inputs. Do not overwrite a retained validation database.
+
+The following names refer to protected runtime settings, never command line secrets. File paths are absolute and outside every checkout. Provision a local disk with separate OS access for each actor. A manager can mount the active ledger and signed handoff folders read-only where writes are unnecessary. Keep private key files and the actual questions away from candidate runners.
+
+| Purpose | Bindings and rules |
+|---|---|
+| Trial monitor | SNOWFLAKE_ACCOUNT, OILGAS_LOCATOR, OILGAS_ALLOWANCE_DB, OILGAS_ALLOWANCE_KEY, OILGAS_ALLOWANCE_POLICY. The signed monitor pins the opening ledger, expiry, free entitlement, rates, delayed obligations, service allowances, build hashes, retry counts, reservations and rolling windows. See ops.allowance._policy and tests/test_allowance.py. The monitor alone holds OILGAS_ALLOWANCE_ISSUER. |
+| Knowledge | OILGAS_REVIEW_KEY, OILGAS_REVIEW_DIGEST, exactly one of OILGAS_REVIEW_FILE and OILGAS_REVIEW_JSON. Prepare an unsigned review with ai.knowledge.authorization prepare. The reviewer signs the actual revisions, ontology, source, release, expiry and source commit. Verify before use. The export subcommand produces a private draft for manual native ontology review. |
+| Actor identity | Pin OILGAS_OWNER_PUBLIC, OILGAS_VALIDATOR_PUBLIC, OILGAS_CUSTODIAN_PUBLIC, OILGAS_PROMOTER_PUBLIC and OILGAS_CONSUMER_PUBLIC from separate authorized principals. The worker gets only its own OILGAS_<ACTOR>_SIGNING_FILE containing a raw 32-byte private key. Set OILGAS_ACTOR for the runner. Scope named OILGAS_OWNER_CONNECTION, OILGAS_VALIDATOR_CONNECTION and OILGAS_PROMOTER_CONNECTION to the matching principal. Check OILGAS_PROMOTER_USER independently. Grant administration and custody transfer use a separate time-limited authority. |
+| Release | OILGAS_INVENTORIES, OILGAS_BUNDLE, OILGAS_DBT_MANIFEST (directory), OILGAS_PROPOSAL, OILGAS_OBSERVATION, OILGAS_OWNER_CONFIG, OILGAS_LOCAL_REFERENCE, OILGAS_CAMPAIGN, OILGAS_JOURNAL. OILGAS_GITHUB_READER_FILE is a short-lived read-only credential for independently checking the private delivery run. OILGAS_MCP_ORIGIN must be the approved exact deployment. |
+| Evaluation | OILGAS_VALIDATION_CATALOG, OILGAS_PRIMARY_MATRIX, OILGAS_COMPARISON_MATRIX, OILGAS_CAMPAIGN_STATE, OILGAS_REFERENCE_LABELS, OILGAS_EXCEPTIONS, OILGAS_PRIMARY_PROOFS, OILGAS_QUALIFICATION, OILGAS_PRE_SMOKE and OILGAS_POST_SMOKE. OILGAS_CALLER_TOKEN_FILE and OILGAS_RESTRICTED_TOKEN_FILE are short-lived caller OAuth bindings for the protected local test driver. |
+| Service | OILGAS_SESSION_KEY_FILE is a dedicated random 32-byte file. OILGAS_PRIVATE_STATE is the parent of the per-lane encrypted store. Use separate service instances and access controls. Provide read-only signed inventory and the pinned account, authority and allowance settings. Never mount a signing key on the portal. |
+
+### Admission and delivery
+
+1. Run `python -m ops.metering rollup <private-receipts>`, `python -m ops.allowance anchor` and `python -m ops.allowance status` on the trusted host. Preview a scoped operation with `python -m ops.allowance preview --operation <operation> --feature <feature> --binding <sha>`. A missing or stale observation blocks dispatch. Account credits and the trial Agent counter are separate constraints. Include nonproject usage, delayed storage, indexing and failed requests. An expired hold does not refund exposure. Only independently reconciled settlement evidence can release recorded reservations. No quota probing by inference.
+2. On an empty managed control schema apply ai/control_plane/install.sql then ops/route.sql. For the future path apply ops/serving.sql once under the owner and apply the separately rendered control grants from ops.account. Check object definitions first on a retained schema. The original five-argument procedure must have no promoter grant. Inspect inherited PUBLIC and other role access separately. The consumer grant template requests [Agent access](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-setup) and [AI_COMPLETE access](https://docs.snowflake.com/en/user-guide/snowflake-cortex/aisql-privileges-and-access). Inherited blanket access defeats function-level restrictions. Do not alter account-wide PUBLIC rights during a project deployment. The six-argument procedure checks the previous digest. Confirm project monitor, roles, restricted identities, secondary roles, reader stage paths and lack of future grants. Enable scoped resources only during funded windows.
+3. For GitHub, dispatch the pinned sync, release, compare and production workflows on their specific branches. Use `python -m ops.allowance issue --help` on the authorized monitor to bind each permit to the specific workflow file, job, owner and repository numbers, ref, reviewed SHA and next run number. Use the signed permit as the allowance input. No automatic rerun with an old permit. Match the immutable numeric OIDC subject and verify the workflow SHA. If the provider still uses legacy subjects, keep the workflow disabled until identity policy is reconciled. Install only the job-specific audience, public verification variables and restricted bindings. A workflow flag cannot replace branch protection. Use an independently approved immutable runner and signed policy when the plan lacks protected branches. Never run pull requests on a control worker.
+4. Exercise DEV first. Register and upload approved revisions with `python -m ops.corpus register` and `python -m ops.corpus upload`. Use matching DEPLOY_ENV, RELEASE_ID, REVIEWED_SHA, SNAPSHOT, CORPUS and AS_OF. Stage the candidate, then run `python -m ai.release.archive <private-directory> prepare` and the same command with `approve` on the separate grant authority. Deploy only after immutable archive readback. For PROD fetch the encrypted evidence with `python -m ai.release.archive <private-directory> fetch --dbt <private-dbt-directory>`. Verify using `python -m ai.release.verify <private-directory> <private-dbt-directory>`. Signed reviews are environment and commit specific. The deployment job does not hold validation credentials.
+5. Preserve the optimized comparison assignments. Run `python -m ops.comparisons check`, followed by install, run and replay with the inspected DEV candidate digest and the appropriate arm. Freeze the configuration before protected cases. Validate the three deployment mechanisms and native dbt scope independently. Use the same release and matched assignments for comparisons. No replay of failed cases to improve an average. Private evidence must cover each excluded or unavailable capability explicitly.
+6. After a successful PROD deployment, the release owner issues an independently signed deployment envelope for the protected workers. The GitHub handoff is only a locator. The trusted consumer checks repository privacy, numeric owner and repository, run, branch, SHA, both completed jobs, executable components and the archive. Azure Server templates use protected groups and encrypted secure files for the same candidate boundary. An Azure Server job is unverified until an authorized instance exists.
+
+### Version 1 service contract
+
+Start `python -m ops.portal` on loopback port 8080 and a separate `python -m ops.portal --lane validation --port 8081` on the isolated host. Direct remote listening requires TLS with --cert and --key. Keep validation on loopback. Use a trusted TLS gateway with access logging of tokens and bodies disabled. The active caller must authenticate to Snowflake with the correct role and appear in the current entitlement view. The current personal trial role design restricts the consumer to a service identity. Distinct end-user delegation requires separately verified Snowflake role assignments and caller policies. Do not pool different users behind one bearer token.
+
+| HTTP surface | Contract |
+|---|---|
+| GET /live | 200 if the process responds. No Snowflake query. |
+| GET /ready | 200 only after recent authenticated route verification and current admission and build checks. Otherwise 503. Warm up with an authorized synthetic caller against the real eligible release. Do not use a health check to start compute. |
+| POST /v1/investigations | Authorization Bearer, Content-Type application/json, Idempotency-Key of 16–80 alphanumeric, dash or underscore characters. First body has only question (1–4000 UTF-8 bytes). To continue include the last returned conversation and revision together. The body limit is 8192 bytes. No client role, release, FQN or locator field. |
+| 200 | Nonstreaming JSON with correlation, request, conversation, revision, release, status, path, evidence and synthesis. Use synthesis.tables to identify rows by task and synthesis.chart for the axis, type and series. Use typed columns, units, decimal strings, coverage and citation locations. Render all content as text. No HTML evaluation. Partial and unsupported answers retain their distinct status. |
+| DELETE /v1/conversations/{handle} | Same bearer, empty body, opaque 32-hex handle. Authorized deletion invalidates pending writes. |
+| Errors | JSON correlation and error. 400 invalid_request, 401 unauthenticated, 403 forbidden, 404 not_found, 409 turn_conflict, 429 busy, 503 unavailable, 504 timeout. Transport limits and TLS failures may occur before the application. No automatic model retry. |
+
+Default context retention is ten minutes, without answer reuse. Idempotency and revision checks use one local SQLite database per lane. A restart uses the same key and database. New credentials, scope or graph can require a fresh conversation. Drain requests before rotating keys. Restrict encrypted validation events to the review and audit window, apply approved retention and preserve records on hold. Close traffic, drain workers and allow outstanding statement cancellation before suspending resources. Confirm cancellations in history. A disconnected HTTP client does not establish server-side cancellation.
+
+Operational targets for the isolated experiment are p95 at most 30 seconds for simple work and 90 seconds for complex work, 99% completed eligible requests in a funded window, four simultaneous requests per process, 110 seconds of internal work and 115 seconds at the gateway. Treat a partial answer as a failure for availability unless the case explicitly requires partial status. Preserve any stricter gate and the 20% matched cost and latency regression bound. Aim to restore within 15 minutes of a failed cutover with no loss of committed journal records. These targets have no qualifying live measurement yet.
+
+### Protected resume, rollback and recovery
+
+The commands below run from an immutable independently reviewed control installation. Configure each actor's worker to consume the same signed campaign through a durable local handoff. The worker performs only consecutive steps it owns, exits at the next handoff and can be invoked again when the prior actor finishes. Keep separate OS credentials and artifact permissions. A pending step is never success.
+
+~~~sh
+python -m ops.lifecycle promote --check
+python -m ops.lifecycle promote
+python -m ops.lifecycle rollback
+python -m ops.release_action reconcile promote
+python -m ops.release_action abort promote
+python -m ops.release_action revoke promote
+~~~
+
+Use rollback instead of promote as the last argument when recovering a rollback. The deployment envelope follows ai.control_plane.trust.signed. Its body has version oilgas/1, purpose deployment, account locator audience, UTC issued and expires, and payload. Sign canonical sorted JSON with Ed25519. The payload includes operation, action, release, source sha, root hash, component digests, timeout_seconds, prior release and digest or null, target (null until sealed, prior approved seal on rollback), evidence digest map and delivery. Use ops.lifecycle.validate for exact field names and ops.lifecycle.authorized_build for the private delivery identity. The policy hashes signed source, Native Git, CI, DEV, comparison, review, artifact and entitlement evidence. No secret belongs in an envelope.
+
+The owner transfers custody and prepares an inventory, the validator reads back the complete deployment, and the owner seals it with a time-bounded caller policy. Only the isolated validation slot can see a sealed unqualified graph. The validator executes and scores all 60 cases with `python -m ops.protected run <seal>` and `python -m ops.protected score <seal>`. The signed label and exception sets bind the actual lane, campaign and case catalog. Missing trace, SQL, authorization, signed abstention or connector evidence cannot pass. There must be 60 distinct PASS results, a separate blind freeze and result from the authorized custodian, matched comparison records and the signed independent qualification envelope. ai.control_plane.qualification verifies the precise gate fields, denominators and roots. Run verify before attest. Never give the custodian key to the validator.
+
+The promoter begins the transition using the signed prior tuple. Serving is closed while a change is pending. Execute precommit smoke in the isolated lane, record the signed evidence, commit, run actual consumer smoke, independently score it and verify both the new active digest and disjoint request IDs. Execute the second release only after a meaningful change is demonstrated on the actual path. Rollback reselects the still-eligible original signed inventory and repeats both smoke phases. No release graph is rewritten.
+
+An exclusive start record without completion requires reconciliation against Snowflake history and the append-only operation journal. Never delete it to force a retry. Abort a pending move if a safe commit cannot be established. A committed change must be checked from the consumer. Quarantine the failed digest under owner authority if smoke fails, verify closure, and restore only an independently eligible prior release using a fresh signed operation. A withdrawn release stays withdrawn. After each attempt inspect warehouse, Search, service identities, temporary grants and keys, then settle only independently posted usage. Preserve any legitimate active release.
+
+## Earlier operating procedures
+
+The sections below retain existing environment setup and historical verification details. The signed release and routing rules above supersede legacy publishing commands.
+
 ## Account bootstrap and reproducibility
 
 1. Start with the personal account observations (retained locally). Confirm the account, edition, expiration, remaining trial credits, Cortex availability, region and spend limits in Snowsight with the owner. Price an X-Small query window, one tiny index and a bounded call set before starting. Start a billable window only with adequate verified free headroom. Restrict administrator access to the scoped bootstrap, cost controls and identity management.

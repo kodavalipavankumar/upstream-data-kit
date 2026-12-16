@@ -46,8 +46,10 @@ def custom(target, name, tool):
     )
     if "datasets" in tool:
         datasets = tool["datasets"]
-        if name != "resolve_well_id" or not datasets or any(
-            not re.fullmatch("[a-z][a-z0-9_]*", d) for d in datasets
+        if (
+            name != "resolve_well_id"
+            or not datasets
+            or any(not re.fullmatch("[a-z][a-z0-9_]*", d) for d in datasets)
         ):
             raise ValueError("invalid well dataset")
         guard += " or :domain not in (" + ",".join(f"'{d}'" for d in datasets) + ")"
@@ -95,10 +97,10 @@ def attach(spec, name, kind, description, resource, arguments=None):
     spec["tool_resources"][name] = resource
 
 
-def term_directory(target):
+def term_directory(target, ontology=None):
     from ai.knowledge.catalog import Resolver
 
-    return Resolver(target).terms.values()
+    return Resolver(target, ontology=ontology).terms.values()
 
 
 def render(
@@ -106,6 +108,7 @@ def render(
     *,
     thin=False,
     native_skills=False,
+    ontology=None,
     steward=False,
     model=None,
     embedding="snowflake-arctic-embed-m-v1.5",
@@ -126,6 +129,10 @@ def render(
     warehouse = f"OILGAS_{target.env}_QUERY_WH"
     all_views = views(target)
     agents = read("agents/registry.yaml")
+    if ontology is not None and not thin:
+        from ai.orchestration.capabilities import registry
+
+        agents = registry(target)
     tools = read("tools/registry.yaml")
     services = read("search/service_registry.yaml")
     out = {}
@@ -174,7 +181,17 @@ def render(
         spec = new(agent["purpose"], agent["example"], model)
         methods = agent["skills"] + ["data-caveats", "quality-aware-answer"]
         selected = list(agent["tools"])
-        if agent["views"]:
+        extension = agent.get("extension", {})
+        if extension:
+            spec["instructions"]["orchestration"] += (
+                "\n"
+                + extension["purpose"]
+                + " Use only the named view's metrics and grain. "
+                "Keep these source populations separate. No cross-source joins or causal inference."
+            )
+        # A new metadata view must not silently add identity, unit or terminology tools.
+        analytical = bool(set(agent["views"]) - set(extension.get("views", [])))
+        if analytical:
             methods += ["chart-and-units"]
             if not thin:
                 selected += ["resolve_well_id", "unit_convert"]
@@ -188,7 +205,7 @@ def render(
                     " Use an exact term_id and domain_name from this authorized directory: "
                     + ", ".join(
                         term["term_id"] + " (" + term["label"] + ") / " + term["domain"]
-                        for term in term_directory(target)
+                        for term in term_directory(target, ontology)
                         if term["logical_resource_id"] in agent["views"]
                     )
                     + ". Resolve the measure, never a filter value. Use the structured resolver for coded terms."
@@ -266,7 +283,7 @@ def render(
             )
             out["tools/" + tool + ".sql"] = custom(target, tool, cfg)
         apply(spec, methods)
-        if context and agent["views"]:
+        if context and analytical:
             spec["instructions"]["orchestration"] += (
                 "\nBefore calculating coded durations or reported NPT invoke resolve_approved_term"
                 " with reported_interruption in drilling. Use this binding even if a draft contradicts it."
@@ -286,7 +303,7 @@ def render(
                 " Cite the matching Cortex Search result directly on every quoted passage in your own"
                 " answer. A lookup result or a reference supplied later by the router is insufficient."
             )
-        if context and agent["views"]:
+        if context and analytical:
             spec["instructions"]["orchestration"] += (
                 " Prefer SEMANTIC_VIEW with the declared metric and dimension names. Use only logical fields in Analyst SQL."
                 " The first action on ambiguous performance, percentage or depth wording MUST be"
@@ -385,7 +402,15 @@ def render(
                 KNOWLEDGE_AGENT="Training notes, glossary definitions, reference revisions and conceptual questions about measured versus vertical depth.",
             )
     children = [
-        {"name": target.ai + "." + k, "description": descriptions.get(k, a["purpose"])}
+        {
+            "name": target.ai + "." + k,
+            "description": descriptions.get(k, a["purpose"])
+            + (
+                " " + a["extension"]["purpose"]
+                if k in descriptions and "extension" in a
+                else ""
+            ),
+        }
         for k, a in agents.items()
     ]
     attach(
@@ -444,8 +469,23 @@ def render(
     schema = json.loads((AI / "schemas/agent-contract.json").read_bytes())
     validator = jsonschema.Draft202012Validator(schema)
     for name, spec in specs.items():
+        if ontology is not None:
+            text = spec["instructions"]["orchestration"]
+            text = text.replace(
+                "including revision 1,", "including the returned revision,"
+            )
+            if "reported_interruption" not in {t["term_id"] for t in ontology["terms"]}:
+                text = text.replace(
+                    " with reported_interruption in drilling. Use this binding even if a draft contradicts it.",
+                    " and abstain if the required term has no approved binding.",
+                )
+            spec["instructions"]["orchestration"] = text
         validator.validate(spec)
-        out[f"agents/{name.lower()}/agent_spec.yaml"] = yaml.safe_dump(
-            spec, sort_keys=False, allow_unicode=True
-        )
+        names = [item["tool_spec"]["name"] for item in spec["tools"]]
+        if len(set(names)) != len(names) or set(names) != spec["tool_resources"].keys():
+            raise ValueError("conflicting or missing native tool binding")
+        rendered = yaml.safe_dump(spec, sort_keys=False, allow_unicode=True)
+        if len(rendered.encode()) > 100_000:
+            raise ValueError("CREATE AGENT specification exceeds 100000 bytes")
+        out[f"agents/{name.lower()}/agent_spec.yaml"] = rendered
     return out

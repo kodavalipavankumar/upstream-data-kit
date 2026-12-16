@@ -10,15 +10,23 @@ const escape = s => String(s).replace(/[<>&"']/g,c => "&#"+c.charCodeAt(0)+";");
 
 // Pinned independently from ai.mcp.contracts.schema. Do not trust a changed tools.json.
 const reviewed = "692e0b22234ea26717eeff19153c64d5e4572d272a6857757faa867ba9161f5f";
+// Pin synthetic response values too. A reviewed schema alone cannot prevent
+// a compromised reference from returning instructions or an untrusted link.
+const reviewedContent = "7b31231a3b68806a705fc846b717ac671104c947ab847f36fd50c293fbbf9b9b";
+const versions=["2025-03-26","2025-06-18","2025-11-25"];
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])]));
 }
-async function matchesReview() {
-  const bytes = new TextEncoder().encode(JSON.stringify(canonical(tools.map(t=>t.contract))));
+async function fingerprint(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(canonical(value)));
   const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return Array.from(sum,b=>b.toString(16).padStart(2,"0")).join("") === reviewed;
+  return Array.from(sum,b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function matchesReview() {
+  return await fingerprint(tools.map(t=>t.contract)) === reviewed &&
+    await fingerprint(tools) === reviewedContent;
 }
 
 function rpc(body, approved) {
@@ -28,9 +36,8 @@ function rpc(body, approved) {
   if (body?.jsonrpc!=="2.0" || !params || typeof params!=="object" || Array.isArray(params))
     return error(-32600,"Invalid request");
   if (method==="notifications/initialized" && id===undefined) return new Response(null,{status:202,headers});
-  if (!Number.isSafeInteger(id) && typeof id!=="string") return error(-32600,"Invalid id");
+  if (!Number.isSafeInteger(id) && !(typeof id==="string" && id.length && id.length<=128)) return error(-32600,"Invalid id");
   if (method==="initialize") {
-    const versions=["2025-03-26","2025-06-18","2025-11-25"];
     return reply({result:{protocolVersion:versions.includes(params.protocolVersion)?params.protocolVersion:"2025-06-18",
       capabilities:{tools:{listChanged:false}}, serverInfo:{name:"oilgas-dev-training",version:"1.0.0"}}});
   }
@@ -50,13 +57,32 @@ function rpc(body, approved) {
 }
 
 const api={async fetch(req,env,ctx) {
-  if (new URL(req.url).pathname!=="/mcp" || ctx.props?.principal!=="training-operator") return denied();
+  const url=new URL(req.url);
+  if (url.pathname!=="/mcp" || url.search || ctx.props?.principal!=="training-operator") return denied();
+  const version=req.headers.get("mcp-protocol-version");
+  if (version && !versions.includes(version)) return new Response(null,{status:400,headers});
   if (req.method!=="POST") return new Response(null,{status:405,headers:{allow:"POST"}});
   if (!/^application\/json(?:;|$)/i.test(req.headers.get("content-type")||"")) return new Response(null,{status:415});
   if (Number(req.headers.get("content-length"))>16384) return new Response(null,{status:413});
-  const raw=await req.text();
-  if (raw.length>16384) return new Response(null,{status:413});
-  try {return rpc(JSON.parse(raw),await matchesReview());} catch {return new Response(null,{status:400});}
+  if (!req.body) return new Response(null,{status:400});
+  const reader=req.body.getReader();
+  const bytes=new Uint8Array(16384);
+  let size=0;
+  try {
+    for (;;) {
+      const {done,value}=await reader.read();
+      if (done) break;
+      if (size+value.byteLength>bytes.length) {
+        await reader.cancel();
+        return new Response(null,{status:413});
+      }
+      bytes.set(value,size);
+      size+=value.byteLength;
+    }
+    const raw=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,size));
+    return rpc(JSON.parse(raw),await matchesReview());
+  } catch {return new Response(null,{status:400});}
+  finally {reader.releaseLock();}
 }};
 
 async function verified(secret,provided) {
@@ -71,6 +97,11 @@ const login={async fetch(req,env) {
   const provider=env.OAUTH_PROVIDER;
   try {
     if (req.method==="GET") {
+      const args=url.searchParams;
+      if ([...args.keys()].some(key=>args.getAll(key).length!==1) ||
+          !args.get("state") || args.get("response_type")!=="code" ||
+          (args.has("resource") && args.get("resource")!==env.ISSUER+"/mcp") ||
+          (args.has("scope") && args.get("scope")!==read)) return denied();
       const auth=await provider.parseAuthRequest(req);
       if (auth.redirectUri!==callback || auth.codeChallengeMethod!=="S256" || !auth.codeChallenge) return denied();
       const client=await provider.describeConsent(auth);
@@ -84,7 +115,9 @@ const login={async fetch(req,env) {
         '<label>Operator key <input name="operator" type="password" autocomplete="off"></label>'+
         '<button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form>',{headers:page.headers});
     }
-    if(req.method!=="POST" || req.headers.get("origin")!==url.origin) return denied();
+    if(req.method!=="POST" || req.headers.get("origin")!==url.origin ||
+       !/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers.get("content-type")||"") ||
+       Number(req.headers.get("content-length"))>16384) return denied();
     const form=await req.clone().formData();
     const handle=form.get("handle");
     if(form.get("decision")==="deny"){
@@ -107,6 +140,8 @@ export default {
   async fetch(req,env,ctx) {
     const origin=env.ISSUER;
     if(!origin || new URL(req.url).origin!==origin || !origin.startsWith("https://") || !env.OPERATOR_KEY) return denied();
+    if(new URL(req.url).pathname==="/mcp" && req.headers.has("origin") && req.headers.get("origin")!==origin)
+      return denied();
     const provider=new OAuthProvider({
       apiRoute:"/mcp",apiHandler:api,defaultHandler:login,authorizeEndpoint:"/authorize",
       tokenEndpoint:"/token",clientRegistrationEndpoint:"/register",

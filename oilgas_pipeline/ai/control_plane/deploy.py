@@ -79,7 +79,9 @@ def move(
     old = prior[0] if prior else None
 
     def change(action):
-        return transition(promoter, op, old, rid, target[1], action)
+        return transition(
+            promoter, op, old, rid, target[1], action, prior[1] if prior else None
+        )
 
     def verify():
         if eligible() != target or route(consumer) != target:
@@ -107,6 +109,13 @@ def move(
             + "RELEASE_OPERATIONS where operation_id=%s order by recorded_at",
             params=(op,),
         ).fetchall()
+        if promoter.sql(
+            "select distinct prior_digest from "
+            + PLANE
+            + "RELEASE_OPERATIONS where operation_id=%s",
+            params=(op,),
+        ).fetchall() != [(prior[1] if prior else None,)]:
+            raise PermissionError("prior digest drift")
         if history[0] != (old, rid, target[1], action):
             raise PermissionError("operation binding")
         if state == "RECHECK_SMOKE_OR_ABORT":

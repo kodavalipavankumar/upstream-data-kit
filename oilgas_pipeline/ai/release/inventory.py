@@ -14,6 +14,14 @@ def inventory(path, target, release):
         raise ValueError("different dbt invocations")
     verify(manifest, target, "_" + release)
     args = results.get("args", {})
+    signed = "review_digest" in args.get("vars", {})
+    invocation = results["metadata"]["invocation_id"]
+    if signed and (
+        not invocation
+        or manifest["metadata"]["dbt_version"] != results["metadata"]["dbt_version"]
+        or manifest["metadata"].get("adapter_type") != "snowflake"
+    ):
+        raise ValueError("dbt build identity")
     if (
         args.get("target") != target
         or args.get("vars", {}).get("release_id") != release
@@ -25,6 +33,8 @@ def inventory(path, target, release):
         key = x["unique_id"]
         if key in executed or x["status"] not in {"success", "pass"}:
             raise ValueError("duplicate or failed node")
+        if signed and x["status"] != ("pass" if key.startswith("test.") else "success"):
+            raise ValueError("unproven node")
         executed[key] = x["status"]
     nodes = {}
 
@@ -55,7 +65,10 @@ def inventory(path, target, release):
         visit(key, set())
     if not any(key.startswith("test.") for key in executed):
         raise ValueError("missing tests")
+    if signed and set(executed) != set(manifest["nodes"]):
+        raise ValueError("incomplete build")
     return {
+        **({"invocation_id": invocation} if signed else {}),
         "manifest": sha(root / "manifest.json"),
         "results": sha(root / "run_results.json"),
         "dbt": manifest["metadata"]["dbt_version"],

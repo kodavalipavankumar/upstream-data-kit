@@ -84,9 +84,9 @@ def mapped_water(run, target, lateral):
     return {"FRACFOCUS_AGENT": job, "HFTS2_AGENT": stages}, confirm, receipt
 
 
-def incident(run, target, checksum, as_of, well_name, day, phrase):
+def incident(run, target, checksum, as_of, well_name, day, phrase, *, candidate=None):
     from ai.orchestration.passages import Passage
-    from ai.ci.full import reviewed
+    from ai.ci.full import reviewed, serving_members
     from datetime import date
 
     day = date.fromisoformat(day).isoformat()
@@ -103,7 +103,11 @@ def incident(run, target, checksum, as_of, well_name, day, phrase):
         raise ValueError("missing or ambiguous report")
     report, well, doc = rows[0]
     proof = dict(scope=run.cur.sfqid, identity=digest(rows))
-    registry = reviewed(run.cur, target, checksum, as_of)
+    registry = (
+        serving_members(run.cur, target, checksum, as_of, manifest=candidate)
+        if candidate
+        else reviewed(run.cur, target, checksum, as_of)
+    )
     if not any(e["doc"] == doc and e["scope"] == "operations" for e in registry):
         raise PermissionError("no accessible evidence")
     c = Measurement(

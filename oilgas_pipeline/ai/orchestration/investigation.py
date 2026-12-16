@@ -34,7 +34,7 @@ class Measurement:
     identity: tuple[tuple[str, str], ...] = ()
 
 
-def extract_sql(run, target, agent, response):
+def extract_sql(run, target, agent, response, *, allowed=None, attest=None, since=None):
     """Join actual tool output and the restricted identity's query history. Never re-run generated SQL."""
     if (
         response.get("status") != "completed"
@@ -42,10 +42,11 @@ def extract_sql(run, target, agent, response):
         or response.get("error")
     ):
         raise ValueError("incomplete")
-    resources = views(target)
-    allowed = {
-        resources[k]["name"] for k in read("agents/registry.yaml")[agent]["views"]
-    }
+    if allowed is None:
+        resources = views(target)
+        allowed = {
+            resources[k]["name"] for k in read("agents/registry.yaml")[agent]["views"]
+        }
     calls = {}
     outputs = set()
     statements = []
@@ -72,7 +73,14 @@ def extract_sql(run, target, agent, response):
             for x in tool["content"]
         ):
             raise ValueError("tool payload error")
-        if tool["name"] != "system_execute_sql":
+        if tool["name"] != "system_execute_sql" and not (
+            attest
+            and tool.get("type") == "cortex_analyst_text_to_sql"
+            and any(
+                isinstance(x.get("json"), dict) and "result_set" in x["json"]
+                for x in tool["content"]
+            )
+        ):
             continue
         (raw,) = [x["json"] for x in tool["content"] if x["type"] == "json"]
         q = raw["query_id"]
@@ -83,16 +91,21 @@ def extract_sql(run, target, agent, response):
             not q
             or view not in allowed
             or table["statementHandle"] != q
+            or type(meta["numRows"]) is not int
+            or meta.get("partition", 0) != 0
             or meta["numRows"] != len(table.get("data", []))
         ):
             raise ValueError("incomplete specialist SQL")
         if not re.fullmatch("[0-9a-f-]{36}", q):
             raise ValueError("query")
+        if attest:
+            attest(raw["sql"])
         (row,) = run.sql(
             f"""select role_name,warehouse_name,execution_status,rows_written_to_result,sha2(query_text,256)
             from table({target.db}.information_schema.query_history_by_user(result_limit=>1000))
-            where query_id=%s""",
-            params=(q,),
+            where query_id=%s"""
+            + (" and start_time >= %s" if since is not None else ""),
+            params=(q, since) if since is not None else (q,),
         ).fetchall()
         sql = sha256(raw["sql"].encode()).hexdigest()
         if row != (
@@ -206,6 +219,15 @@ class Investigation:
             ):
                 raise PermissionError("conversation scope")
             prompt = json.dumps(dict(previous=context["scope"], turn=question))
+        if "capabilities" in self.m:
+            from ai.orchestration.execution import investigate
+
+            self.used = True
+            return await investigate(
+                self, question, as_of, context["scope"] if context else {}
+            )
+        if self.t.env == "PROD":
+            raise PermissionError("missing sealed registry")
         with self.session() as r:
             self.check(r)
             selection = discover(r, self.t, self.m, prompt, self.reserve, self.model)
@@ -271,6 +293,7 @@ class Investigation:
                     or (
                         self.t.env == "PROD"
                         and self.t.release not in ("R0007", "R0008")
+                        and not self.m.get("review_digest")
                     )
                 ):
                     raise PermissionError("unscoped report")

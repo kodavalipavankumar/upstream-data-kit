@@ -19,16 +19,49 @@ def granular(rows):
         for row in rows:
             meter = row["request_id"]
             array = row[field]
-            for group in (
+            array = (
                 json.loads(array, parse_float=D) if isinstance(array, str) else array
-            ):
+            )
+            if not isinstance(array, list) or not array:
+                raise ValueError("missing granular records")
+            for group in array:
+                if not isinstance(group, dict) or not group:
+                    raise ValueError("invalid usage entry")
+                if "request_id" in group:
+                    # Also accept the documented column/value representation.
+                    group = {
+                        group["request_id"]: {
+                            group["service_type"]: {
+                                group["model"]: {
+                                    k: v
+                                    for k, v in group.items()
+                                    if k
+                                    not in (
+                                        "start_time",
+                                        "request_id",
+                                        "service_type",
+                                        "model",
+                                    )
+                                }
+                            }
+                        }
+                    }
                 for call, payload in group.items():
+                    if not call or not isinstance(payload, dict) or not payload:
+                        raise ValueError("invalid call")
                     for service, models in payload.items():
                         if service == "start_time":
                             continue
+                        if not service or not isinstance(models, dict) or not models:
+                            raise ValueError("invalid service")
                         for model, values in models.items():
                             key = (meter, call, service, model)
-                            if not values or not set(values) <= set(METRICS):
+                            if (
+                                not model
+                                or not isinstance(values, dict)
+                                or not values
+                                or not set(values) <= set(METRICS)
+                            ):
                                 raise ValueError("unknown usage grain")
                             for metric, value in values.items():
                                 amount = D(str(value))
@@ -45,7 +78,7 @@ def granular(rows):
     if len(parents) != len(rows) or not all(parents):
         raise ValueError("duplicate meter or missing identity")
     tokens, credits = unpack("tokens_granular"), unpack("credits_granular")
-    if tokens.keys() != credits.keys():
+    if tokens.keys() != credits.keys() or set(parents) != {k[0] for k in tokens}:
         raise ValueError("unmatched granular evidence")
     # A repeated child meter may already be included in a parent. Collapse only
     # exact repeated observations. Keep unmatched children explicitly pending.
@@ -69,7 +102,10 @@ def granular(rows):
 
 def audit(rows):
     flat = granular(rows)
-    credits = sum(D(r["token_credits"]) for r in rows)
+    reported = [D(str(r["token_credits"])) for r in rows]
+    if not all(x.is_finite() and x >= 0 for x in reported):
+        raise ValueError("invalid token credits")
+    credits = sum(reported)
     measured = sum(sum(c.values()) for _, _, c in flat.values())
     tokens = Counter()
     for _, t, _ in flat.values():
@@ -81,8 +117,19 @@ def audit(rows):
         meters=len(rows),
         models=len(flat),
         tokens=dict(tokens),
-        cache_read=tokens["cache_read_input"] / total,
-        cache_write=tokens["cache_write_input"] / total,
+        cache_read=tokens["cache_read_input"] / total
+        if "cache_read_input" in tokens
+        else None,
+        cache_write=tokens["cache_write_input"] / total
+        if "cache_write_input" in tokens
+        else None,
+        cache_read_credits=sum(
+            c["cache_read_input"]
+            for _, _, c in flat.values()
+            if "cache_read_input" in c
+        )
+        if any("cache_read_input" in c for _, _, c in flat.values())
+        else None,
         billed=credits,
         attributed=measured,
         unreconciled=credits - measured,
@@ -97,13 +144,27 @@ def performance(events):
     if not requests or len(requests) != len(events):
         raise ValueError("missing or duplicate execution")
     times = sorted(e["elapsed_ms"] for e in events)
+    if not all(D(str(t)).is_finite() and t >= 0 for t in times):
+        raise ValueError("invalid elapsed time")
+    if not all(
+        D(str(e["credits"])).is_finite() and D(str(e["credits"])) >= 0
+        for e in events
+        if e["credits"] is not None
+    ):
+        raise ValueError("invalid credits")
     correct = sum(e["outcome"] == "PASS" for e in events)
-    known = all(e["credits"] is not None for e in events)
+    scored = sum(e["outcome"] in ("PASS", "FAIL") for e in events)
+    known = all(e["credits"] is not None for e in events) and scored == len(events)
     return dict(
         p50=times[ceil(0.50 * len(times)) - 1],
         p95=times[ceil(0.95 * len(times)) - 1],
+        p99=times[ceil(0.99 * len(times)) - 1],
+        requests=len(events),
+        correct_rate=D(correct) / scored if scored else None,
         tools=sum(len(e["tools"]) for e in events),
-        model_calls=sum(e["model_calls"] for e in events),
+        model_calls=sum(e["model_calls"] for e in events)
+        if all(e["model_calls"] is not None for e in events)
+        else None,
         correct=correct,
         unscored=sum(e["outcome"] not in ("PASS", "FAIL") for e in events),
         per_correct=sum(D(str(e["credits"])) for e in events) / correct
@@ -148,6 +209,12 @@ def reconcile(prefix="meterHardening01"):
         b.connection() as db,
     ):
         db.execute("begin immediate")
+        if db.execute(
+            "select 1 from sqlite_master where name='spend_leases'"
+        ).fetchone():
+            raise PermissionError(
+                "historical settlement cannot change a rolling ledger"
+            )
         for table in (src, db):
             rows = table.execute(
                 "select rowid,* from reservations where rowid<=309 order by rowid"
@@ -193,10 +260,15 @@ def reconcile(prefix="meterHardening01"):
 
 
 if __name__ == "__main__":
-    ledger = reconcile()
-    print(
-        ledger.totals(),
-        "headroom",
-        D(ledger.limit - sum(ledger.totals().values())) / 1000,
+    import argparse
+    from pathlib import Path
+    from ops.usage import rollup
+
+    parser = argparse.ArgumentParser(
+        description="Read-only aggregate of local meter receipts"
     )
-    print(audit(json.loads((OUT / "meterHardening01-6.json").read_bytes())["rows"]))
+    command = parser.add_subparsers(dest="command", required=True).add_parser("rollup")
+    command.add_argument("directory", type=Path)
+    command.add_argument("--prefix", default="meter")
+    args = parser.parse_args()
+    print(json.dumps(rollup(args.directory, args.prefix), sort_keys=True, default=str))

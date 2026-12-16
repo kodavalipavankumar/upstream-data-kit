@@ -54,7 +54,38 @@ def execute(
     if report is not None:
         roles = ("VOLVE_AGENT", "DOCUMENTS_AGENT")
     auto = year is None and lateral is None and report is None
-    if auto:
+    assets = {}
+    if graph.get("capability_digest"):
+        for key, path in (
+            ("capabilities", "knowledge/capabilities.json"),
+            ("ontology", "knowledge/ontology.json"),
+        ):
+            raw = (folder / "rendered" / path).read_bytes()
+            item = json.loads(raw)
+            if (
+                canonical(item) != raw
+                or digest(item) != cfg["rendered"][path]
+                or digest(item) != graph["definitions"][path]
+            ):
+                raise PermissionError("changed planning asset")
+            assets[key] = item
+        if (
+            digest(assets["capabilities"]) != graph["capability_digest"]
+            or graph["review_digest"] != cfg["config"]["review_digest"]
+        ):
+            raise PermissionError("planning asset drift")
+        assets.update(
+            candidate=cfg,
+            capability_digest=graph["capability_digest"],
+            review_digest=graph["review_digest"],
+        )
+    elif int(t.release[1:]) > 8:
+        raise PermissionError("missing planning assets")
+    if auto and assets:
+        roles = tuple(
+            sorted(assets["capabilities"]["agents"].keys() & deployment["pins"].keys())
+        )
+    elif auto:
         from ai.orchestration.explicit import ALLOWED
 
         roles = tuple(sorted(ALLOWED))
@@ -71,6 +102,14 @@ def execute(
     permissions = [
         ("USAGE", "SCHEMA", t.schema(s)) for s in ("AI", "MART", "KNOWLEDGE")
     ]
+    if assets:
+        permissions.extend(
+            ("SELECT", "TABLE", t.schema("KNOWLEDGE") + "." + name)
+            for name in ("KNOWLEDGE_DOC_SOURCE", "COMPLETIONS_DOC_SOURCE")
+        )
+        permissions.append(
+            ("SELECT", "VIEW", t.schema("KNOWLEDGE") + ".APPROVED_DOCUMENT_REVISIONS")
+        )
     evidence = OUT / (operation + ".json")
     if evidence.exists():
         raise FileExistsError(operation)
@@ -91,7 +130,10 @@ def execute(
             corpus=cfg["corpus"],
             versions=pins,
             grants=rights,
-            scopes=["structured"],
+            scopes=["structured", "operations", "completions", "knowledge"]
+            if assets
+            else ["structured"],
+            **assets,
         )
 
         @contextmanager
@@ -138,6 +180,8 @@ def execute(
                 operation + "-" + kind + "-" + sub + "-" + os.urandom(3).hex(),
                 "inference",
                 100 if kind == "planning" else 350,
+                feature=kind,
+                binding=cfg["commit"],
             )
 
         engine = Investigation(t, manifest, fresh, auth, reserve)
@@ -148,7 +192,12 @@ def execute(
             contracts, bridge, proof = mapped_water(v, t, lateral)
         elif report is not None:
             contracts, proof = incident(
-                v, t, cfg["corpus"], cfg["config"]["as_of"], *report
+                v,
+                t,
+                cfg["corpus"],
+                cfg["config"]["as_of"],
+                *report,
+                candidate=assets.get("candidate"),
             )
         elif year is not None:
             contracts = {"VOLVE_AGENT": production(t, year)}
@@ -166,7 +215,7 @@ def execute(
                     canonical(
                         dict(
                             question=digest(question),
-                            manifest=manifest,
+                            manifest=digest(manifest),
                             candidate=expected,
                             bridge=proof,
                             receipts=engine.receipts,
@@ -188,7 +237,7 @@ def main():
     group.add_argument("--report", nargs=3, metavar=("WELL", "DAY", "PHRASE"))
     args = ap.parse_args()
     question = input("Development question (no protected prompts) > ")
-    b = Budget.from_trial(str(args.meter) + "-0.json", str(args.meter) + "-6.json")
+    b = Budget.from_trial(str(args.meter) + "-0.json", str(args.meter) + "-5.json")
     with session() as admin:
         result = execute(
             admin,

@@ -12,7 +12,23 @@ def definition(graph, observed, expected):
     if graph["release"] == "R0001":
         raise PermissionError("defective baseline")
     dependencies = validate_observed(graph, observed, expected)
+    extension = {}
+    if "review_digest" in graph:
+        from ai.control_plane.trust import runtime
+
+        cfg = runtime(graph, expected)
+        dependencies = sorted(
+            set(dependencies)
+            | {digest(cfg), digest(graph), digest(expected)}
+            | {
+                v
+                for v in cfg.values()
+                if isinstance(v, str) and re.fullmatch("[a-f0-9]{64}", v)
+            }
+        )
+        extension = {"runtime": cfg}
     return dict(
+        **extension,
         release=graph["release"],
         environment="PROD",
         source=graph["config"]["source_snapshot"],
@@ -37,7 +53,7 @@ def _owner(run, role):
 
 
 def seal(run, graph, observed, expected):
-    if graph["release"] in ("R0001", "R0002"):
+    if "review_digest" not in graph or graph["release"] in ("R0001", "R0002"):
         raise PermissionError("immutable historical seal")
     _owner(run, "RELEASE_OWNER")
     item = definition(graph, observed, expected)
@@ -61,6 +77,11 @@ def attest(run, graph, observed, expected, harness, scores, proofs, *, supplemen
         raise PermissionError("immutable historical seal")
     _owner(run, "VALIDATOR")
     item = definition(graph, observed, expected)
+    if run.sql(
+        "select count(*) from " + PLANE + "VALIDATED_IDS where release_id=%s",
+        params=(graph["release"],),
+    ).fetchone()[0]:
+        raise PermissionError("duplicate attestation")
     cases, suites = catalog()
     if not all(cases[k].get("question") for k in suites["holdout"]):
         raise PermissionError("protected validation catalog required")
@@ -83,11 +104,11 @@ def attest(run, graph, observed, expected, harness, scores, proofs, *, supplemen
             raise ValueError("misbound case")
     if len({p["request_id"] for p in proofs.values()}) != len(cases):
         raise ValueError("replayed proof")
-    from ai.control_plane.blind import verify
+    from ai.control_plane.qualification import verify
 
-    pinned = verify(
-        supplement, digest(item), harness, {p["request_id"] for p in proofs.values()}
-    )
+    if harness != item["runtime"]["harness"]:
+        raise PermissionError("harness")
+    pinned = verify(item, proofs, supplement)
     if run.sql("select harness_hash from " + PLANE + "HARNESS_POLICY").fetchall() != [
         (pinned,)
     ]:
@@ -95,14 +116,15 @@ def attest(run, graph, observed, expected, harness, scores, proofs, *, supplemen
     run.sql(
         "insert into "
         + PLANE
-        + "VALIDATION_ATTESTATION(release_id,digest,harness_hash,evidence_hash,actor,observed_definition) "
-        "select %s,%s,%s,%s,current_user(),parse_json(%s)",
+        + "VALIDATION_ATTESTATION(release_id,digest,harness_hash,evidence_hash,actor,observed_definition,expires_at) "
+        "select %s,%s,%s,%s,current_user(),parse_json(%s),to_timestamp_tz(%s)",
         params=(
             graph["release"],
             digest(item),
             pinned,
             digest([proofs, supplement]),
             canonical(item).decode(),
+            supplement["replay"]["body"]["expires"],
         ),
     )
 
@@ -138,15 +160,21 @@ def validate_smoke(op, checksum, observations):
         raise ValueError("smoke evidence")
 
 
-def transition(run, op, prior, rid, checksum, action):
+def transition(run, op, prior, rid, checksum, action, prior_digest=None):
+    if (
+        (prior is None) != (prior_digest is None)
+        or prior is not None
+        and not re.fullmatch("[0-9a-f]{64}", prior_digest)
+    ):
+        raise PermissionError("prior digest")
     _owner(run, "PROD_PROMOTE")
     if rid in ("R0001", "R0002"):
         raise PermissionError("defective baseline")
     if action not in {"PREPARE", "ROLLBACK", "ABORT", "COMMIT"}:
         raise ValueError("unknown action")
     row = run.sql(
-        "call " + PLANE + "MOVE_ROUTE(%s,%s,%s,%s,%s)",
-        params=(op, prior, rid, checksum, action),
+        "call " + PLANE + "MOVE_ROUTE_V2(%s,%s,%s,%s,%s,%s)",
+        params=(op, prior, rid, checksum, action, prior_digest),
     ).fetchone()
     if row != (action,):
         raise ValueError("reconcile journal")

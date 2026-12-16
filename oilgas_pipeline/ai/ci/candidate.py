@@ -67,7 +67,7 @@ def server_key(env):
     return str(path)
 
 
-def build(manifest, folder, *, key=None):
+def build(manifest, folder, *, key=None, timeout=900):
     stage = manifest["environment"]
     role = "OILGAS_DEV_CI" if stage == "DEV" else "OILGAS_PROD_DEPLOY"
     dev = {
@@ -121,7 +121,7 @@ def build(manifest, folder, *, key=None):
                 else oidc(),
                 "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
             },
-            timeout=900,
+            timeout=timeout,
         )
     results = ROOT / "dbt/target/run_results.json"
     runs = json.loads(results.read_text(encoding="utf8"))["results"]
@@ -140,15 +140,16 @@ def build(manifest, folder, *, key=None):
 
 def main():
     import snowflake.connector
+    from ai.knowledge.authorization import future
+    from ops.allowance import lease
 
     env = os.environ
     stage = env.get("DEPLOY_ENV", "DEV")
     target = Target(stage, env["RELEASE_ID"])
+    future(target)
     role = "OILGAS_DEV_CI" if stage == "DEV" else "OILGAS_PROD_DEPLOY"
     step = env.get("DELIVERY_STEP", "deploy")
-    if step not in ("stage", "deploy") or (
-        stage == "PROD" and target.release not in ("R0007", "R0008")
-    ):
+    if step not in ("stage", "deploy"):
         raise PermissionError("candidate phase")
     key = server_key(env) if env.get("TF_BUILD", "").lower() == "true" else None
     if (
@@ -163,7 +164,7 @@ def main():
     ):
         raise PermissionError("approval mismatch")
     mode = "dbt"
-    if target.release in ("R0001", "R0002") or env.get("MODE", "dbt") != "dbt":
+    if env.get("MODE", "dbt") != "dbt":
         raise ValueError("mode")
     files, m = package(
         target,
@@ -189,22 +190,28 @@ def main():
             token=oidc(),
         )
     )
-    with snowflake.connector.connect(
-        account=env["SNOWFLAKE_ACCOUNT"],
-        user=env["SNOWFLAKE_USER"],
-        role=role,
-        warehouse=f"OILGAS_{stage}_QUERY_WH",
-        **credentials,
-        session_parameters={
-            "QUERY_TAG": f"OILGAS_{stage}_" + target.release,
-            "STATEMENT_TIMEOUT_IN_SECONDS": 120,
-        },
-    ) as con:
+    operation = f"candidate-{stage}-{target.release}-{step}"
+    with (
+        lease(operation, "candidate", binding=env["REVIEWED_SHA"]) as hold,
+        snowflake.connector.connect(
+            account=env["SNOWFLAKE_ACCOUNT"],
+            user=env["SNOWFLAKE_USER"],
+            role=role,
+            warehouse=f"OILGAS_{stage}_QUERY_WH",
+            **credentials,
+            session_parameters={
+                "QUERY_TAG": f"OILGAS_{stage}_" + target.release,
+                "STATEMENT_TIMEOUT_IN_SECONDS": 120,
+            },
+        ) as con,
+    ):
+        hold.check()
         cur = con.cursor()
-        candidate = Candidate(cur, m, folder, env["SNAPSHOT"])
+        candidate = Candidate(cur, m, folder, env["SNAPSHOT"], hold=hold)
         from ai.ci.full import reviewed, deploy
 
-        corpus = reviewed(cur, target, m["corpus"], m["config"]["as_of"])
+        corpus = reviewed(cur, target, m["corpus"], m["config"]["as_of"], manifest=m)
+        hold.check()
         if cur.execute("LIST " + candidate.stage + "/").fetchall():
             for kind in (
                 "agents",
@@ -224,6 +231,8 @@ def main():
                     raise PermissionError("reconcile existing " + kind)
             candidate.verify_snapshot()
         else:
+            if step != "stage":
+                raise PermissionError("missing staged release")
             candidate.snapshot()
         if step == "stage":
             print("Staged and read back", artifact)
@@ -235,8 +244,15 @@ def main():
                 readback(
                     cur, f"@{target.db}.OPS.SEALED_{target.release}/" + side, m[field]
                 )
-        artifacts = build(m, folder, key=key)
+        hold.check()
+        artifacts = build(m, folder, key=key, timeout=min(900, hold.remaining()))
+        hold.check()
         receipt = deploy(candidate, ROOT / "dbt/target", folder, corpus)
+        if stage == "PROD":
+            from ai.release.handoff import upload
+
+            hold.check()
+            upload(candidate, ROOT / "dbt/target", folder)
         print(
             json.dumps(
                 dict(

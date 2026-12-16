@@ -11,7 +11,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 export async function probe(origin,secret,send,expiry=true,expectDrift=false) {
   const resource=origin+"/mcp";
-  const request=(path,options={})=>send(origin+path,{...options,redirect:"manual"});
+  const request=(path,options={})=>send(origin+path,{signal:AbortSignal.timeout(20000),...options,redirect:"manual"});
   const post=(path,form,headers={})=>request(path,{method:"POST",body:new URLSearchParams(form).toString(),
     headers:{"content-type":"application/x-www-form-urlencoded",...headers}});
   const mcp=(token,method="tools/list",params={},id=1)=>request("/mcp",{method:"POST",headers:{
@@ -30,6 +30,12 @@ export async function probe(origin,secret,send,expiry=true,expectDrift=false) {
   const verifier=nonce(),state=nonce();
   const params=new URLSearchParams({response_type:"code",redirect_uri:callback,client_id:client.client_id,
     scope,state,resource,code_challenge_method:"S256",code_challenge:createHash("sha256").update(verifier).digest("base64url")});
+  for (const [name,value] of [["resource",origin+"/other"],["scope","other:scope"],["state",""]]) {
+    const bad=new URLSearchParams(params);
+    bad.set(name,value);
+    const rejection=await request("/authorize?"+bad);
+    check([400,403].includes(rejection.status),"authorization "+name+" rejection");
+  }
   const page=await request("/authorize?"+params);
   check(page.status===200,"consent page "+page.status);
   const handle=(await page.text()).match(/name="handle" value="([^"]+)"/)?.[1];
@@ -45,6 +51,11 @@ export async function probe(origin,secret,send,expiry=true,expectDrift=false) {
     redirect_uri:callback,code_verifier:verifier,client_id:client.client_id,resource});
   const initial=await token.json();
   check(initial.access_token && initial.expires_in && initial.refresh_token,"token exchange "+token.status);
+  for (const [header,value,status] of [["origin","https://other.invalid",403],["mcp-protocol-version","unsupported",400]]) {
+    const denied=await request("/mcp",{method:"POST",headers:{[header]:value,"content-type":"application/json",
+      authorization:"Bearer "+initial.access_token},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});
+    check(denied.status===status,"MCP "+header+" rejection");
+  }
   check((await (await mcp(initial.access_token,"initialize",{protocolVersion:"2025-06-18"})).json()).result?.capabilities?.tools,"initialize");
   const listing=await (await mcp(initial.access_token)).json();
   if (expectDrift) {
@@ -74,7 +85,9 @@ export async function probe(origin,secret,send,expiry=true,expectDrift=false) {
     const [key]=contract.inputSchema.required;
     for(const [arg,value] of Object.entries(values)){
       const result=await (await mcp(initial.access_token,"tools/call",{name:contract.name,arguments:{[key]:arg}})).json();
-      check(result.result?.content[0].text===value,contract.name);
+      check(result.id===1 && result.jsonrpc==="2.0" && !result.error &&
+        result.result?.isError===false && result.result.content.length===1 &&
+        result.result.content[0].type==="text" && result.result.content[0].text===value,contract.name);
     }
   }
   if(expiry) {
@@ -94,6 +107,8 @@ if(process.argv[1]?.endsWith("probe.js")) {
   let key="";
   for await(const chunk of process.stdin)key+=chunk;
   const url=new URL(process.argv[2]);
-  check(url.protocol==="https:" && url.hostname.endsWith(".workers.dev") && !url.username && !url.password,"worker origin");
+  const approved=readFileSync(new URL("./wrangler.local.toml",import.meta.url),"utf8").match(/^ISSUER = "([^"]+)"\r?$/m)?.[1];
+  check(process.argv[2]===url.origin && url.origin===approved &&
+    /^https:\/\/oilgas-training-mcp\.[a-z0-9-]+\.workers\.dev$/.test(url.origin),"worker origin");
   console.log(await probe(url.origin,key.trim(),fetch,process.argv[3]!=="drift",process.argv[3]==="drift"));
 }

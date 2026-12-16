@@ -282,13 +282,25 @@ def seed(name):
 
 
 class Resolver:
-    def __init__(self, target, *, lab=False):
+    def __init__(self, target, *, lab=False, ontology=None):
         self.target = target
         self.terms = {}
         defs = views(target)
         from ai.knowledge.succession import REPLACEMENTS, approved
 
         allowed = approved() if target.release in REPLACEMENTS else None
+        if ontology is not None:
+            if (
+                allowed is not None
+                or lab
+                or ontology["domain"] != target.ai
+                or ontology["automatic_refresh"] is not False
+                or ontology["format"] != "portable-v1"
+            ):
+                raise PermissionError("different ontology scope")
+            allowed = {r["term_id"]: r for r in ontology["terms"]}
+            if not allowed or len(allowed) != len(ontology["terms"]):
+                raise PermissionError("ambiguous ontology")
         bindings = seed("binding")
         for term in seed("term"):
             if allowed is not None:
@@ -317,6 +329,15 @@ class Resolver:
                 raise ValueError("ambiguous binding")
             b = matches[0]
             view = defs[b["logical_resource_id"]]
+            if ontology is not None:
+                record = {**term, **b}
+                if term["status"] != "approved" or allowed[key] != dict(
+                    record,
+                    semantic_view=view["name"],
+                    physical_sources=view["depends"],
+                    content_hash=digest(record),
+                ):
+                    raise PermissionError("ontology drift")
             if not re.search(
                 r"(?im)^\s*\w+\." + re.escape(b["field"]) + r"\s+AS ", view["ddl"]
             ):
@@ -326,6 +347,8 @@ class Resolver:
                 **{k: v for k, v in b.items() if k != "term_id"},
                 view=view["name"],
             )
+        if ontology is not None and self.terms.keys() != allowed.keys():
+            raise PermissionError("unknown reviewed term")
 
     def packet(self, phrases, domain, grants, as_of):
         if not 1 <= len(phrases) <= POLICY["max_terms"]:

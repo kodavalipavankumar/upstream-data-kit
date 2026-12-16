@@ -6,6 +6,89 @@ import re
 from ai.release.snapshot import digest
 
 
+def telemetry(event, *, principal=None, key=None, role=None):
+    """Project an opened private portal record, or one trace, without payloads.
+
+    Supply an HMAC key when the principal has not already been pseudonymized.
+    This projection is still restricted operational data. It never accepts a
+    successful HTTP response as independent evidence of a correct answer.
+    """
+    import hmac
+    import math
+
+    trace = event.get("trace", event)
+    if principal is None:
+        principal = event["principal"]
+    if key is not None:
+        principal = hmac.digest(key, str(principal).encode(), "sha256").hex()
+    if not re.fullmatch("[a-f0-9]{64}", principal):
+        raise ValueError("pseudonymous principal required")
+
+    def identifier(v):
+        if v is None:
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9_.$:/-]{1,180}", str(v)):
+            raise ValueError("invalid trace identifier")
+        return str(v)
+
+    def fields(source, names):
+        return {k: identifier(source[k]) for k in names.split() if k in source}
+
+    def count(n):
+        if type(n) is not int or n < 0:
+            raise ValueError("invalid execution count")
+        return n
+
+    request = identifier(
+        trace.get("request") or trace.get("id") or trace.get("correlation")
+    )
+    elapsed = trace["elapsed_ms"]
+    if (
+        not request
+        or type(elapsed) not in (float, int)
+        or not math.isfinite(elapsed)
+        or elapsed < 0
+    ):
+        raise ValueError("invalid execution observation")
+    result = fields(
+        trace,
+        "trace_id correlation engine binding path release seal model harness "
+        "status evidence receipt control serving environment agent version config "
+        "decision semantic_view intent input_class output_class started_at",
+    )
+    result.update(
+        request=request,
+        principal=principal,
+        role=identifier(role or event.get("role")),
+        elapsed_ms=elapsed,
+        executions=[],
+        outcome="UNKNOWN",
+    )
+    for key in ("calls", "retries", "errors", "fanout"):
+        if key in trace:
+            result[key] = count(trace[key])
+    receipts = (event.get("result") or {}).get("receipts", trace.get("receipts", {}))
+    for row in receipts.values() if isinstance(receipts, dict) else receipts:
+        execution = fields(
+            row,
+            "request request_id query parent_request_id thread_id message_id "
+            "trace_id role environment release version model agent decision semantic_view",
+        )
+        execution["tools"] = []
+        for tool in row.get("tools", []):
+            if isinstance(tool, dict):
+                item = fields(tool, "name status kind child request_id")
+                item["queries"] = [identifier(q["id"]) for q in tool.get("queries", [])]
+            else:
+                name, status, error = tool
+                item = dict(
+                    name=identifier(name), status=identifier(status), error=bool(error)
+                )
+            execution["tools"].append(item)
+        result["executions"].append(execution)
+    return result
+
+
 @dataclass(frozen=True)
 class VerifiedQuery:
     query_id: str

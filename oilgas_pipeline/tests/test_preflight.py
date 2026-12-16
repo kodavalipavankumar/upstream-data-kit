@@ -135,6 +135,24 @@ class Guardrails(TestCase):
                 dict(granted_to="USER", grantee_name="OILGAS_" + name + "_SVC")
             ]
         self.assertEqual(role_audit(m), len(ROLES))
+        right = dict(
+            granted_on="ACCOUNT",
+            name="account",
+            privilege="USE AI FUNCTION AI_COMPLETE",
+            grant_option="false",
+        )
+        consumer = "show grants to role OILGAS_PROD_CONSUMER"
+        m.responses[consumer] = [right]
+        self.assertEqual(role_audit(m), len(ROLES))
+        for changed in [
+            dict(right, privilege="USE AI FUNCTIONS"),
+            dict(right, grant_option=True),
+            dict(right, privilege="EXECUTE TASK"),
+        ]:
+            m.responses[consumer] = [changed]
+            with self.assertRaises(PermissionError):
+                role_audit(m)
+        m.responses.pop(consumer)
         for suffix, kind, resource in [
             ("DEV_CI", "DATABASE", "OILGAS_GOLD_PROD"),
             ("PROD_DEPLOY", "ROLE", "OILGAS_PROD_PROMOTE"),

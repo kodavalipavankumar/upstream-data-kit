@@ -1,4 +1,37 @@
-# Implemented architecture
+# Architecture and proof boundaries
+
+## Current application and release path
+
+The following diagram describes the source contract for future signed candidates. The existing R0007 and R0008 deployments predate it. A live release requires independent evidence for every step.
+
+~~~text
+Reviewed commit -> Native Git SHA -> DEV dbt, policy, comparisons
+               -> PROD staging -> sealed inputs -> dbt -> encrypted delivery
+               -> grant transfer -> owner proposal <-> validator observation
+               -> sealed graph -> isolated evaluation + blind supplement
+               -> protected journal -> pending smoke -> active route -> consumer smoke
+                    ^                                         |
+                    +--- prior eligible graph or quarantine --+
+
+Caller OAuth -> per-request Snowflake role -> secure route and entitlements
+             -> signed inventory + actual grants -> encrypted conversation CAS
+             -> constrained intent -> DIRECT / KNOWLEDGE / MULTI / MIXED
+             -> versioned native calls -> observed SQL and approved citations
+             -> reconciled typed table or chart -> renewed access -> JSON
+~~~
+
+The service handles authenticated context, dependency ordering and deterministic validation. Snowflake supplies the bounded planner call, native specialist inference, Analyst and Search. A direct specialist trace counts only for that path. The pinned native master identifies the graph and remains available in controlled native comparisons. Its presence cannot establish that a specialist ran. An unobserved route, SQL child, document support or model version is a verification failure. The planner never receives authority to decide permissions. The target schema, tool set, semantic route, units, grain, filters and accepted edges come from signed capabilities. Unavailable evidence is reported as incomplete. Partial outputs cannot qualify as a complete answer.
+
+The service does not share a result cache. SQLite uses immediate transactions on a protected local disk shared by workers on one host. A keyed scope digest includes the effective account, tenant, principal, role, release, signed inventory, policy, model, version map and scopes. AES-GCM protects the retained typed context and binds it to revision, handle and caller. Store separate encrypted captures by correlation ID in protected validation storage. Delete stale contexts, authorize every turn and discard output on revocation. No multi-host SQLite or automatic cross-account replication is assumed.
+
+## Change boundaries
+
+- Register dimensions, grain, admissible aggregates, units, filters, source fields and bridge constraints in the semantic view definitions and orchestration policy. Derive capabilities and specialist assignments from the release registry. Add physical truth SQL and a counterexample before qualifying the new coverage.
+- Release each source revision with a new digest and effective date. Recompute term bindings, approved views and authorized document chunks. Require new signed review for changed releases. Each tool needs typed arguments, caller authority, a versioned schema and a reviewed result contract. Treat native ontology and Sense as conditional until feature access and behavior are demonstrated.
+- Hash the application, control SQL, evaluation harness, dependencies, Worker and policy independently. Append evidence outside the checkout. Changes to source, graph, service grants or the underlying contracts invalidate mismatched evidence. Preserve prior release inputs and trusted component versions. A changed serving binary must be restored before serving a release bound to it.
+- New release IDs require their own restricted namespace and approved manifest. The builder cannot issue protected observations, validation scores or route transitions. A failed post-cutover probe requires quarantine and an independently eligible recovery decision. No fallback to a historical rejected release.
+
+The remaining sections document the earlier implemented paths and their original scope.
 
 ## Working local path
 

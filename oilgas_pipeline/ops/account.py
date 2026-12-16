@@ -48,6 +48,31 @@ def full_access(t):
     yield f"GRANT USAGE ON WAREHOUSE OILGAS_{t.env}_QUERY_WH TO ROLE {validator};"
     for schema in (t.ai, t.schema("MART"), t.schema("KNOWLEDGE")):
         yield f"GRANT USAGE ON SCHEMA {schema} TO ROLE {validator};"
+    if int(t.release[1:]) > 8:
+        from ai.knowledge.authorization import future
+        from ai.ci.render import read
+
+        future(t)
+        yield f"GRANT USAGE, CREATE STAGE ON SCHEMA {t.db}.OPS TO ROLE {review};"
+        yield f"GRANT READ ON STAGE {t.db}.OPS.WORK_{t.release} TO ROLE {review};"
+        yield f"GRANT USAGE ON SCHEMA {t.db}.OPS TO ROLE {validator};"
+        yield f"GRANT USAGE ON DATABASE OILGAS_SILVER_{t.env} TO ROLE {review};"
+        for kind in ("QUERY", "INDEX"):
+            yield f"GRANT USAGE ON WAREHOUSE OILGAS_{t.env}_{kind}_WH TO ROLE {review};"
+        if t.env == "PROD":
+            for role in (review, validator):
+                yield f"GRANT USAGE ON DATABASE OILGAS_BRONZE TO ROLE {role};"
+                for source in read("../dbt/models/sources.yml")["sources"]:
+                    schema = source["schema"]
+                    tables = [row["name"] for row in source["tables"]]
+                    if not all(
+                        re.fullmatch("[A-Z][A-Z0-9_]*", n) for n in [schema, *tables]
+                    ):
+                        raise ValueError("invalid Bronze reader scope")
+                    yield f"GRANT USAGE ON SCHEMA OILGAS_BRONZE.{schema} TO ROLE {role};"
+                    for name in tables:
+                        yield f"GRANT SELECT ON TABLE OILGAS_BRONZE.{schema}.{name} TO ROLE {role};"
+                yield f"GRANT SELECT ON TABLE OILGAS_BRONZE.CONTROL.LOAD_STATE TO ROLE {role};"
 
 
 def comparison(t):
@@ -89,8 +114,27 @@ def control_grants():
     yield f"GRANT SELECT ON TABLE {plane}.HARNESS_POLICY TO ROLE OILGAS_VALIDATOR;"
     for table in ("VALIDATION_ATTESTATION", "ROUTE_SMOKE"):
         yield f"GRANT INSERT ON TABLE {plane}.{table} TO ROLE OILGAS_VALIDATOR;"
-    yield f"GRANT USAGE ON PROCEDURE {plane}.MOVE_ROUTE(VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR) TO ROLE OILGAS_PROD_PROMOTE;"
     yield f"GRANT SELECT ON VIEW {plane}.CONSUMER_ROUTE TO ROLE OILGAS_PROD_CONSUMER;"
+
+
+def inference_grants():
+    """The service needs Agents and AI_COMPLETE. Keep model access separate from control grants."""
+    role = "OILGAS_PROD_CONSUMER"
+    for capability in ("CORTEX_AGENT_USER", "AI_FUNCTIONS_USER"):
+        yield f"GRANT DATABASE ROLE SNOWFLAKE.{capability} TO ROLE {role};"
+    yield f"GRANT USE AI FUNCTION AI_COMPLETE ON ACCOUNT TO ROLE {role};"
+
+
+def serving_grants():
+    """Incremental managed access changes after installing serving.sql."""
+    plane = "OILGAS_OPS.CONTROL_PLANE"
+    yield "GRANT USAGE ON WAREHOUSE OILGAS_PROD_QUERY_WH TO ROLE OILGAS_PROD_PROMOTE;"
+    yield f"GRANT SELECT ON VIEW {plane}.VALIDATED_IDS TO ROLE OILGAS_VALIDATOR;"
+    yield f"REVOKE USAGE ON PROCEDURE {plane}.MOVE_ROUTE(VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR) FROM ROLE OILGAS_PROD_PROMOTE;"
+    yield f"GRANT USAGE ON PROCEDURE {plane}.MOVE_ROUTE_V2(VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR) TO ROLE OILGAS_PROD_PROMOTE;"
+    for suffix in ("VALIDATOR", "PROD_CONSUMER"):
+        yield f"GRANT SELECT ON VIEW {plane}.CALLER_ENTITLEMENTS TO ROLE OILGAS_{suffix};"
+    yield f"GRANT SELECT ON VIEW {plane}.VALIDATION_ROUTE TO ROLE OILGAS_VALIDATOR;"
 
 
 if __name__ == "__main__":
@@ -111,7 +155,7 @@ if __name__ == "__main__":
     a = p.parse_args()
     t = Target(a.env, a.release)
     if a.phase == "control":
-        print(*control_grants(), sep="\n")
+        print(*control_grants(), *serving_grants(), *inference_grants(), sep="\n")
     elif a.phase == "identity":
         if (a.owner_id is not None) == a.legacy_subject:
             p.error(

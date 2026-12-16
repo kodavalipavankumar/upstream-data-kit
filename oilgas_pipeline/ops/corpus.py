@@ -3,6 +3,7 @@
 from hashlib import sha256
 from pathlib import Path
 import json
+import os
 import tempfile
 from ai.release.snapshot import digest, sha, canonical, OUTPUT
 from ops.session import OUT
@@ -73,11 +74,66 @@ def corpus(source):
     return entries
 
 
+def signed_materials(t, source):
+    """Resolve exactly the reviewed revisions. Keep additional private notes out of Git."""
+    from ai.knowledge.authorization import from_environment
+
+    review, _ = from_environment(
+        t,
+        source=source,
+        as_of=os.environ["AS_OF"],
+        commit=os.environ["REVIEWED_SHA"],
+        corpus=os.environ["CORPUS"],
+    )
+    snapshot = OUTPUT / "snapshots" / (source + ".json")
+    if sha(snapshot) != source:
+        raise ValueError("source snapshot drift")
+    known = json.loads(snapshot.read_bytes())["documents"]
+    material = {}
+    for item in review["documents"]:
+        doc, h = item["doc"], item["content_hash"]
+        if item["scope"] == "knowledge":
+            note = NOTES.get(doc)
+            if note and sha256(note[2].encode()).hexdigest() == h:
+                data = note[2].encode()
+            else:
+                private = OUTPUT / "reviews" / (h + ".txt")
+                if private.is_symlink():
+                    raise ValueError("untrusted note path")
+                data = private.read_bytes()
+            if not data.decode("utf8").strip():
+                raise ValueError("empty knowledge")
+        else:
+            record = known[doc]
+            root = (OUTPUT / "documents").resolve()
+            path = (root / record["source"]).resolve(strict=True)
+            if (
+                not path.is_relative_to(root)
+                or record["address"] != item["address"]
+                or record["sha256"] != h
+            ):
+                raise ValueError("original outside snapshot")
+            data = path.read_bytes()
+        if sha256(data).hexdigest() != h:
+            raise ValueError("unapproved document revision")
+        material[doc] = data
+    return review, material
+
+
 def register(r, t, source, *, review=None, approved=None):
     """The existing DEV lab may seed its notes. PROD imports only an independent release review."""
     from datetime import date
 
-    entries = corpus(source)
+    if int(t.release[1:]) > 8:
+        signed, material = signed_materials(t, source)
+        if (review is not None and review != signed) or (
+            approved is not None and approved != digest(signed)
+        ):
+            raise PermissionError("unexpected review")
+        review, approved, entries = signed, digest(signed), signed["documents"]
+    else:
+        entries = corpus(source)
+        material = {k: v[2].encode() for k, v in NOTES.items()}
     from ai.knowledge.succession import REPLACEMENTS, carry
 
     if t.release in REPLACEMENTS:
@@ -160,8 +216,8 @@ def register(r, t, source, *, review=None, approved=None):
                 )
             if result.rowcount != 1:
                 raise ValueError("revision identity")
-            if doc in NOTES:
-                text = NOTES[doc][2]
+            if x["scope"] == "knowledge":
+                text = material[doc].decode("utf8")
                 values = (
                     x["revision"],
                     x["content_hash"],
@@ -200,7 +256,14 @@ def upload(r, t, source, *, approved=None):
     writer = "OILGAS_DEV_CI" if t.env == "DEV" else "OILGAS_PROD_DEPLOY"
     if r.role != writer:
         raise PermissionError("candidate originals")
-    entries = corpus(source)
+    material = None
+    if int(t.release[1:]) > 8:
+        review, material = signed_materials(t, source)
+        entries = review["documents"]
+        if approved is None:
+            approved = review["corpus"]
+    else:
+        entries = corpus(source)
     if t.env == "PROD" or approved is not None:
         if digest(entries) != approved:
             raise ValueError("corpus not approved for release")
@@ -232,7 +295,9 @@ def upload(r, t, source, *, approved=None):
         with tempfile.TemporaryDirectory() as tmp:
             local = Path(tmp) / Path(x["address"]).name
             local.write_bytes(
-                NOTES[doc][2].encode()
+                material[doc]
+                if material is not None
+                else NOTES[doc][2].encode()
                 if doc in NOTES
                 else (OUTPUT / "documents" / docs[doc]["source"]).read_bytes()
             )
@@ -251,3 +316,55 @@ def upload(r, t, source, *, approved=None):
     if len(r.rows(f"list {stage}/")) != len(entries):
         raise ValueError("unexpected staged object")
     print("verified originals", len(entries))
+
+
+def main():
+    """Register signed metadata as reviewer or upload approved originals as builder."""
+    import argparse
+    from ai.ci.semantic import Target
+    from ai.knowledge.authorization import future
+    from ai.release.package import package
+    from ai.release.verify import reader_session
+    from ops.allowance import lease
+    from ops.session import session
+    from ops.runtime import principal
+
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action", choices=["register", "upload"])
+    cli.add_argument("--attempt", type=int, default=1)
+    cli.add_argument("--restored", action="store_true")
+    args = cli.parse_args()
+    e = os.environ
+    target = Target(e["DEPLOY_ENV"], e["RELEASE_ID"])
+    future(target)
+    source = e["SNAPSHOT"]
+    _, manifest = package(
+        target,
+        source,
+        e["AS_OF"],
+        commit=e["REVIEWED_SHA"],
+        corpus=e["CORPUS"],
+        thin=False,
+    )
+    op = f"corpus-{target.env}-{target.release}-{args.action}"
+    if args.action == "register":
+        actor = "owner" if target.env == "PROD" else "dev_author"
+        with reader_session(actor, op, manifest, args.attempt) as (run, hold):
+            hold.check()
+            register(run, target, source)
+    else:
+        role = "PROD_DEPLOY" if target.env == "PROD" else "DEV_CI"
+        with (
+            lease(
+                op, "candidate", binding=manifest["commit"], attempt=args.attempt
+            ) as hold,
+            session(restored_snapshot=source if args.restored else None) as admin,
+            principal(admin, role) as (builder, _),
+        ):
+            builder.deadline = hold.deadline
+            hold.check()
+            upload(builder, target, source, approved=manifest["corpus"])
+
+
+if __name__ == "__main__":
+    main()

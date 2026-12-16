@@ -1,142 +1,342 @@
-"""Application boundary. A consumer supplies a question and an opaque conversation handle only."""
+"""One serving boundary for ordinary callers and isolated validation."""
 
 from dataclasses import dataclass
-from threading import Lock
 from time import monotonic
-from uuid import uuid4
+import re
 
 from ai.ci.semantic import Target
 from ai.control_plane.deploy import route
-from ai.control_plane.evidence import definition
+from ai.control_plane.evidence import PLANE, definition, _owner
+from ai.control_plane.trust import runtime
 from ai.orchestration.investigation import Investigation
 from ai.release.snapshot import digest
 
+SCOPES = {"structured", "operations", "completions", "knowledge"}
+PUBLIC = {
+    "agent",
+    "view",
+    "columns",
+    "units",
+    "rows",
+    "citations",
+    "status",
+    "grain",
+    "period",
+    "limitations",
+    "coverage",
+}
+RESULT_PATHS = {"CLARIFY", "UNSUPPORTED", "NO_DATA", "AMBIGUOUS"}
+
 
 @dataclass(frozen=True)
-class Turn:
+class Access:
+    account: str
     principal: str
     role: str
-    route: tuple
-    evidence: str
-    scope: str
-    expires: float
-    number: int
+    tenant: str
+    scopes: tuple
+    policy: str
+    pinned: tuple
+    lane: str
+
+
+def resolve_access(run, lane):
+    if lane == "active":
+        pinned = route(run)
+    elif lane == "validation":
+        _owner(run, "VALIDATOR")
+        rows = run.sql(
+            "select release_id,digest,endpoint from " + PLANE + "VALIDATION_ROUTE"
+        ).fetchall()
+        pinned = rows[0] if len(rows) == 1 else None
+    else:
+        raise PermissionError("unknown lane")
+    if (
+        not pinned
+        or pinned[0] in ("R0001", "R0002")
+        or not re.fullmatch("[a-f0-9]{64}", pinned[1])
+    ):
+        raise PermissionError("no qualified route")
+    account, user, role = run.sql(
+        "select current_account(),current_user(),current_role()"
+    ).fetchone()
+    if not account or not user or role != run.role:
+        raise PermissionError("caller identity")
+    rights = run.sql(
+        "select tenant_id,scope_name,policy_hash from "
+        + PLANE
+        + "CALLER_ENTITLEMENTS where release_digest=%s and lane=%s",
+        params=(pinned[1], lane),
+    ).fetchall()
+    if (
+        not rights
+        or len(set(rights)) != len(rights)
+        or len({(t, p) for t, s, p in rights}) != 1
+        or any(s not in SCOPES for t, s, p in rights)
+    ):
+        raise PermissionError("ambiguous scope")
+    tenant, _, policy = rights[0]
+    if not tenant or not re.fullmatch("[0-9a-f]{64}", policy):
+        raise PermissionError("scope binding")
+    return Access(
+        account,
+        user,
+        role,
+        tenant,
+        tuple(sorted(s for _, s, _ in rights)),
+        policy,
+        tuple(pinned),
+        lane,
+    )
+
+
+def present(result, cfg):
+    path = result["path"]
+    if path not in cfg["paths"] and path not in RESULT_PATHS:
+        raise PermissionError("unreviewed path")
+    if result["status"] not in (
+        "OK",
+        "PARTIAL",
+        "AMBIGUOUS",
+        "UNSUPPORTED",
+        "NO_DATA",
+        "CLARIFY",
+    ):
+        raise PermissionError("unverified result")
+
+    def safe(value):
+        if isinstance(value, dict):
+            if any(
+                not isinstance(k, str)
+                or k.lower()
+                in {
+                    "sql",
+                    "query",
+                    "question",
+                    "prompt",
+                    "raw",
+                    "reasoning",
+                    "trace",
+                    "receipt",
+                    "token",
+                    "statements",
+                    "url",
+                    "href",
+                    "html",
+                    "javascript",
+                    "explanation_raw",
+                }
+                for k in value
+            ):
+                raise PermissionError("nonpublic output")
+            return {k: safe(v) for k, v in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [safe(v) for v in value]
+        if isinstance(value, str) and (
+            len(value) > 8192
+            or re.search(
+                r"(?i)<\s*/?\s*(?:script|iframe|svg|img|object)\b|javascript\s*:|https?://|data:text/html",
+                value,
+            )
+        ):
+            raise PermissionError("unsafe presentation")
+        if value is None or type(value) in (str, int, bool, float):
+            return value
+        raise ValueError("untyped result")
+
+    public = {
+        k: {name: value for name, value in v.items() if name in PUBLIC}
+        for k, v in result["evidence"].items()
+    }
+    summary = {
+        k: v
+        for k, v in result.get("synthesis", {}).items()
+        if k
+        in {
+            "table",
+            "chart",
+            "response",
+            "tables",
+            "unavailable",
+            "observations",
+            "limitations",
+            "status",
+            "missing",
+            "answer",
+            "clarification",
+            "conclusions",
+            "columns",
+            "rows",
+            "units",
+            "comparisons",
+        }
+    }
+    return safe(
+        dict(status=result["status"], path=path, evidence=public, synthesis=summary)
+    )
 
 
 class Consumer:
-    """Trusted adapters load and inspect a sealed graph by digest, using independent validator credentials."""
-
-    def __init__(self, session, load, inspect, reserve, *, lifetime=600):
-        self.session, self.load, self.inspect, self.reserve = (
+    def __init__(self, session, reader, threads, reserve, *, lane="active", audit=None):
+        self.session, self.reader, self.threads, self.reserve = (
             session,
-            load,
-            inspect,
+            reader,
+            threads,
             reserve,
         )
-        self.lifetime = lifetime
-        self.turns = {}
-        self.lock = Lock()
+        self.lane, self.audit = lane, audit
 
-    async def ask(self, question, conversation=None):
+    def current(self):
+        with self.session() as run:
+            identity = resolve_access(run, self.lane)
+        rid, seal, endpoint = identity.pinned
+        owner, observed = self.reader.load(seal)
+        graph, expected = owner["graph"], owner["expected"]
+        config = runtime(graph, expected)
         if (
-            not isinstance(question, str)
-            or not question.strip()
-            or len(question.encode()) > 4000
+            identity.account != self.reader.account
+            or graph["release"] != rid
+            or graph["environment"] != "PROD"
+            or digest(definition(graph, observed, expected)) != seal
+            or config["policy"] != identity.policy
         ):
-            raise ValueError("request")
-        with self.session() as caller:
-            pinned = route(caller)
-            if not pinned or pinned[0] in ("R0001", "R0002"):
-                raise PermissionError("no qualified route")
-            principal, role = caller.sql(
-                "select current_user(),current_role()"
-            ).fetchone()
-            if not principal or role != "OILGAS_PROD_CONSUMER":
-                raise PermissionError("consumer role")
-        rid, seal, endpoint = pinned
-        target = Target("PROD", rid)
-        graph, expected = self.load(seal)
-        if graph["release"] != rid or graph["environment"] != "PROD":
-            raise PermissionError("candidate drift")
-        observed = self.inspect(graph)
-        if digest(definition(graph, observed, expected)) != seal:
-            raise PermissionError("dependency mismatch")
+            raise PermissionError("definition mismatch")
+        t = Target("PROD", rid)
         versions = {k: v["version"] for k, v in observed["versions"].items()}
-        if (
-            endpoint
-            != target.ai + ".MASTER_ORCHESTRATOR!" + versions["MASTER_ORCHESTRATOR"]
-        ):
-            raise PermissionError("master drift")
+        if endpoint != t.ai + ".MASTER_ORCHESTRATOR!" + versions["MASTER_ORCHESTRATOR"]:
+            raise PermissionError("endpoint mismatch")
+        permitted = owner["policy"]["scopes"]
+        if not set(identity.scopes) <= set(permitted):
+            raise PermissionError("scope escalation")
         manifest = dict(
-            namespace=target.ai,
+            namespace=t.ai,
             release=rid,
-            principal=principal,
-            role=role,
+            principal=identity.principal,
+            role=identity.role,
             seal=seal,
             data=graph["config"]["source_snapshot"],
             corpus=graph["corpus"],
             versions=versions,
-            scopes=["structured"],
+            scopes=list(identity.scopes),
             grants=digest(observed["grants"]),
+            candidate=owner["candidate"],
+            capabilities=owner["capabilities"],
+            capability_digest=config["capabilities"],
+            ontology=owner["ontology"],
+            review_digest=config["review"],
+            revoked=owner["policy"]["revoked"],
+            runtime=config,
+            tenant=identity.tenant,
+            account=identity.account,
+            lane=identity.lane,
         )
-        context = None
-        previous = None
-        if conversation is not None:
-            with self.lock:
-                previous = self.turns.get(conversation)
-            if (
-                previous is None
-                or previous.expires <= monotonic()
-                or previous.principal != principal
-                or previous.role != role
-                or previous.route != pinned
-            ):
-                raise PermissionError("new conversation required")
-            context = dict(
-                principal=principal,
-                role=role,
-                manifest=digest(manifest),
-                release=rid,
-                scope=previous.scope,
-            )
+        return identity, manifest, graph["config"]["as_of"]
 
-        def authorized(run, scope):
-            return scope == manifest and route(run) == pinned
+    def remove(self, conversation):
+        identity, m, _ = self.current()
+        self.threads.delete(self.threads.binding(m), conversation)
 
-        engine = Investigation(target, manifest, self.session, authorized, self.reserve)
-        result = await engine.ask(question, graph["config"]["as_of"], context=context)
+    async def ask(
+        self,
+        question,
+        *,
+        idempotency,
+        conversation=None,
+        revision=0,
+        cancelled=lambda: False,
+        timeout=115,
+    ):
         if (
-            result["status"] == "DENIED"
-            or digest(definition(graph, self.inspect(graph), expected)) != seal
+            not isinstance(question, str)
+            or not question.strip()
+            or len(question.encode()) > 4000
+            or "\x00" in question
         ):
-            raise PermissionError("authorization or definition changed")
-        with self.session() as final:
-            engine.check(final)
-        key = conversation or uuid4().hex
-        number = previous.number + 1 if previous else 1
-        with self.lock:
-            if self.turns.get(key) is not previous:
-                raise PermissionError("stale conversation turn")
-            now = monotonic()
-            if previous and previous.expires <= now:
-                raise PermissionError("expired conversation")
-            self.turns = {i: t for i, t in self.turns.items() if t.expires > now}
-            self.turns[key] = Turn(
-                principal,
-                role,
-                pinned,
-                digest(result["evidence"]),
-                question,
-                now + self.lifetime,
-                number,
-            )
-        # Receipts and prompt context stay server-side.
-        return dict(
-            request=result["request"],
-            conversation=key,
-            turn=number,
-            release=rid,
-            status=result["status"],
-            evidence=result["evidence"],
-            synthesis=result.get("synthesis", {}),
+            raise ValueError("request")
+        started = monotonic()
+        identity, m, as_of = self.current()
+        cfg = m["runtime"]
+        t = self.threads.begin(
+            self.threads.binding(m),
+            idempotency,
+            conversation,
+            revision,
+            timeout=timeout,
         )
+        try:
+
+            def authorized(run, scope):
+                return (
+                    scope == m
+                    and not cancelled()
+                    and self.threads.active(t)
+                    and resolve_access(run, self.lane) == identity
+                )
+
+            engine = Investigation(
+                Target("PROD", m["release"]),
+                m,
+                self.session,
+                authorized,
+                self.reserve,
+                model=cfg["model"],
+            )
+            context = (
+                None
+                if not t.context
+                else dict(
+                    principal=identity.principal,
+                    role=identity.role,
+                    manifest=digest(m),
+                    release=m["release"],
+                    scope=t.context,
+                )
+            )
+            remaining = timeout - (monotonic() - started)
+            if remaining <= 0 or cancelled():
+                raise TimeoutError("cancelled")
+            result = await engine.ask(
+                question, as_of, context=context, timeout=remaining
+            )
+            output = present(result, cfg)
+            if (
+                result.get("manifest") != digest(m)
+                or self.current() != (identity, m, as_of)
+                or cancelled()
+            ):
+                raise PermissionError("authorization changed")
+            trace = dict(
+                id=t.request,
+                engine=result["request"],
+                binding=t.scope,
+                path=result["path"],
+                release=m["release"],
+                seal=m["seal"],
+                model=cfg["model"],
+                harness=cfg["harness"],
+                control=cfg["control"],
+                serving=cfg["serving"],
+                elapsed_ms=round((monotonic() - started) * 1000),
+                calls=result["calls"],
+                status=result["status"],
+                evidence=digest(output),
+                receipt=digest(result["receipts"]),
+            )
+            if self.audit is not None:
+                self.audit(trace, result)
+            with self.session() as final:
+                if not authorized(final, m):
+                    raise PermissionError("stale release")
+            self.threads.finish(
+                t, result.get("context") or {}, result["path"], result["status"], trace
+            )
+            return dict(
+                request=t.request,
+                conversation=t.handle,
+                revision=t.revision + 1,
+                release=m["release"],
+                **output,
+            )
+        except BaseException:
+            self.threads.fail(t)
+            raise

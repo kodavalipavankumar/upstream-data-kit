@@ -26,8 +26,18 @@ def verify(manifest, target, suffix):
         base = node["config"]["schema"] or "MART"
         if schema != base + suffix:
             raise ValueError((node["name"], schema, base + suffix))
-    if counts["silver"] != 22 or counts["gold"] != 24:
-        raise ValueError(counts)
+    for folder in ("silver", "gold"):
+        actual = {
+            node["original_file_path"].replace("\\", "/")
+            for node in manifest["nodes"].values()
+            if node["resource_type"] == "model" and node["fqn"][1] == folder
+        }
+        expected = {
+            p.relative_to(DBT).as_posix()
+            for p in (DBT / "models" / folder).rglob("*.sql")
+        }
+        if not expected or actual != expected or counts[folder] != len(expected):
+            raise ValueError("incomplete " + folder + " model set")
     for src in manifest["sources"].values():
         if (
             src["source_name"] == "review"
@@ -54,6 +64,7 @@ def run():
         ("prod", "OILGAS_PROD_DEPLOY", "release_id", "R0002", "_R0002"),
         ("prod", "OILGAS_PROD_DEPLOY", "release_id", "R0007", "_R0007"),
         ("prod", "OILGAS_PROD_DEPLOY", "release_id", "R0008", "_R0008"),
+        ("prod", "OILGAS_PROD_DEPLOY", "release_id", "R0009", "_R0009"),
         ("prod", "ACCOUNTADMIN", "release_id", "R0002", None),
         ("dev", "OILGAS_DEV_CI", "release_id", "R1;DROP", None),
         ("prod", "OILGAS_PROD_DEPLOY", "pr_id", "1", None),
@@ -77,6 +88,12 @@ def run():
         }
         if value in REPLACEMENTS:
             opts.update(as_of="2026-12-15", source_snapshot=SOURCE)
+        if value == "R0009":
+            opts.update(
+                as_of="2026-12-15",
+                review_digest="f" * 64,
+                approved_terms=["period", "water_cut"],
+            )
         cmd = [
             str(
                 Path(sys.executable).with_name("dbt.exe" if os.name == "nt" else "dbt")
@@ -106,7 +123,17 @@ def run():
         else:
             if result.returncode:
                 raise ValueError(result.stdout)
-            if target == "prod":
+            if value == "R0009":
+                preview = json.loads((DBT / out / "manifest.json").read_bytes())
+                (doc,) = [
+                    n
+                    for n in preview["nodes"].values()
+                    if n["name"] == "approved_document_revisions"
+                    and n["resource_type"] == "model"
+                ]
+                if doc["config"]["materialized"] != "view":
+                    raise ValueError("unscoped review preview")
+            elif target == "prod":
                 from ai.release.closure import resolve
                 from ai.ci.semantic import Target
                 from ai.release.package import package

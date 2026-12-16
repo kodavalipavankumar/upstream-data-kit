@@ -1,7 +1,10 @@
 """Two independent MCP paths. The synthetic provider requires an authenticated ingress."""
 
 import json
+import os
+from pathlib import Path
 import re
+import tomllib
 import yaml
 from ai.release.snapshot import digest
 
@@ -131,7 +134,24 @@ def managed(target):
     )
 
 
-def connector(target, url):
+def resource():
+    """Trust deployment configuration only, never a destination from tool input."""
+    origin = os.environ.get("OILGAS_MCP_ORIGIN")
+    config = Path(__file__).resolve().parents[2] / "mcp_worker" / "wrangler.local.toml"
+    if config.is_file():
+        local = tomllib.loads(config.read_text(encoding="utf-8-sig"))["vars"]["ISSUER"]
+        if origin and origin != local:
+            raise PermissionError("deployment origin mismatch")
+        origin = local
+    if not re.fullmatch(
+        r"https://oilgas-training-mcp\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev",
+        origin or "",
+    ):
+        raise PermissionError("missing approved training deployment")
+    return origin + "/mcp"
+
+
+def validate_destination(target, url):
     if (
         target.env != "DEV"
         or not re.fullmatch(
@@ -140,6 +160,12 @@ def connector(target, url):
         or "snowflakecomputing.com" in url
     ):
         raise ValueError("separate HTTPS DEV endpoint required")
+
+
+def connector(target, url):
+    validate_destination(target, url)
+    if url != resource():
+        raise PermissionError("unapproved connector destination")
     obj = target.ai + ".TRAINING_MCP"
     integration = "OILGAS_TRAINING_DEV_" + target.release
     ddl = f"""CREATE API INTEGRATION {integration} API_PROVIDER=EXTERNAL_MCP
@@ -148,19 +174,42 @@ CREATE EXTERNAL MCP SERVER {obj} WITH DISPLAY_NAME='DEV training' URL='{url}' AP
     return ddl, {"mcp_servers": [{"server_spec": {"name": obj}}]}
 
 
+def synthetic_result(tool, arguments):
+    """Reject non-synthetic inputs before dispatch, even if they satisfy JSON Schema."""
+    if tool not in TOOLS or type(arguments) is not dict:
+        raise PermissionError("unapproved synthetic request")
+    key, entries = TOOLS[tool]
+    if (
+        set(arguments) != {key}
+        or type(arguments[key]) is not str
+        or arguments[key] not in entries
+    ):
+        raise PermissionError("unapproved synthetic argument")
+    return {
+        "isError": False,
+        "content": [{"type": "text", "text": entries[arguments[key]]}],
+    }
+
+
 def invoke(send, approved_digest, tool, arguments):
     def rpc(i, method, params):
         r = send({"jsonrpc": "2.0", "id": i, "method": method, "params": params})
         if (
-            r.get("id") != i
+            not isinstance(r, dict)
+            or type(r.get("id")) is not int
+            or r.get("id") != i
             or r.get("jsonrpc") != "2.0"
-            or "error" in r
-            or "result" not in r
+            or set(r) != {"id", "jsonrpc", "result"}
+            or not isinstance(r.get("result"), dict)
         ):
             raise ValueError("invalid MCP result")
         return r["result"]
 
     listing = rpc(1, "tools/list", {})
+    if not isinstance(listing.get("tools"), list) or not all(
+        isinstance(t, dict) and isinstance(t.get("name"), str) for t in listing["tools"]
+    ):
+        raise ValueError("invalid MCP discovery")
     names = [tool["name"] for tool in listing["tools"]]
     if (
         len(names) != len(set(names))
@@ -175,14 +224,27 @@ def invoke(send, approved_digest, tool, arguments):
     import jsonschema
 
     spec = next(t for t in listing["tools"] if t["name"] == tool)
+    if tool in TOOLS and listing != {
+        "tools": [schema(n, v[0]) for n, v in TOOLS.items()]
+    }:
+        raise ValueError("unreviewed external tool schema")
+    expected = synthetic_result(tool, arguments) if tool in TOOLS else None
     jsonschema.validate(arguments, spec["inputSchema"])
     result = rpc(2, "tools/call", {"name": tool, "arguments": arguments})
     if (
-        result.get("isError")
+        result.get("isError", False) is not False
+        or set(result)
+        - (
+            {"content", "isError", "structuredContent"}
+            if tool == "ask_oilgas"
+            else {"content", "isError"}
+        )
         or not result.get("content")
         or not isinstance(result["content"], list)
+        or len(result["content"]) != 1
         or any(
             not isinstance(x, dict)
+            or set(x) != {"type", "text"}
             or x.get("type") != "text"
             or not isinstance(x.get("text"), str)
             or not x["text"].strip()
@@ -191,23 +253,70 @@ def invoke(send, approved_digest, tool, arguments):
         or len(json.dumps(result)) > 32768
     ):
         raise ValueError("incomplete or failed MCP call")
+    if expected is not None and expected != result:
+        raise ValueError("unexpected synthetic MCP result")
     if tool == "ask_oilgas":
-        payload = json.loads(result["content"][0]["text"])
+        from ai.control_plane.trust import decode
+
+        payload = decode(result["content"][0]["text"])
+        if "structuredContent" in result and digest(
+            result["structuredContent"]
+        ) != digest(payload):
+            raise ValueError("conflicting managed MCP payloads")
         if (
-            payload.get("status") != "completed"
+            not isinstance(payload, dict)
+            or payload.get("status") != "completed"
+            or not isinstance(payload.get("content"), list)
             or not payload.get("content")
+            or any(
+                not isinstance(part, dict)
+                or part.get("type")
+                not in {
+                    "text",
+                    "thinking",
+                    "tool_use",
+                    "tool_result",
+                    "chart",
+                    "table",
+                    "map",
+                    "suggested_queries",
+                }
+                for part in payload["content"]
+            )
             or payload.get("error")
+            or payload.get("warnings")
+            or payload.get("error_code")
         ):
             raise ValueError("incomplete managed agent run")
     return result["content"]
 
 
-def ask_managed(client, approved_digest, question):
+def ask_managed(client, approved_digest, question, *, hold=None):
+    from ai.client import Snowflake, messages
+    from ops.allowance import request_lease
+    from contextlib import nullcontext
+
+    messages(question)
     target = client.target
     path = f"databases/{target.db}/schemas/AI_{target.release}/mcp-servers/OILGAS_MCP_{target.release}"
-    return invoke(
-        lambda req: client.post(path, req),
-        approved_digest,
-        "ask_oilgas",
-        {"text": question},
-    )
+    if isinstance(client, Snowflake):
+        host = (
+            os.environ.get("SNOWFLAKE_HOST")
+            or os.environ.get("SNOWFLAKE_ACCOUNT", "").lower()
+            + ".snowflakecomputing.com"
+        )
+        if client.base != "https://" + host + "/api/v2/":
+            raise PermissionError("unapproved managed MCP account")
+        scope = request_lease("agent", hold=hold)
+    else:
+        # Detached protocol adapters do not own the authenticated HTTP sender.
+        scope = nullcontext()
+    with scope as active:
+
+        def send(req):
+            if active is not None:
+                active.check()
+                return client.post(path, req, hold=active)
+            return client.post(path, req)
+
+        return invoke(send, approved_digest, "ask_oilgas", {"text": question})

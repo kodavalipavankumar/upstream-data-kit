@@ -2,6 +2,10 @@ name: Sync private Git snapshot
 on:
   workflow_dispatch:
     inputs:
+      allowance:
+        description: Independently reserved signed dispatch permit
+        type: string
+        required: true
       sha:
         required: true
         type: string
@@ -26,6 +30,8 @@ jobs:
       - run: python -m ops.sync
         working-directory: oilgas_pipeline
         env:
+          OILGAS_ALLOWANCE_PERMIT: ${{ inputs.allowance }}
+          OILGAS_ALLOWANCE_PUBLIC: ${{ vars.OILGAS_ALLOWANCE_PUBLIC }}
           SNOWFLAKE_ACCOUNT: ${{ secrets.LAB_ACCOUNT }}
           OILGAS_AUDIENCE: oilgas-git-${{ github.repository_id }}
           REPOSITORY_READER: ${{ github.token }}

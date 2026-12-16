@@ -29,9 +29,16 @@ class Passage:
         )
 
     def verify(self, run, target, manifest, body, record):
-        from ai.ci.full import reviewed
+        from ai.ci.full import reviewed, serving_members
 
-        rows = reviewed(run.cur, target, manifest["corpus"], self.as_of)
+        readback = serving_members if manifest.get("candidate") else reviewed
+        rows = readback(
+            run.cur,
+            target,
+            manifest["corpus"],
+            self.as_of,
+            manifest=manifest.get("candidate"),
+        )
         if tuple(rows) != self.registry:
             raise PermissionError("unreviewed source")
         docs = {r["doc"]: r for r in rows}
@@ -105,7 +112,7 @@ class Passage:
             lambda _: raw,
             release=target.release,
             scopes={"operations"},
-            revoked=set(),
+            revoked=set(manifest.get("revoked", ())),
             support=support.items(),
         )
         citations = tuple(

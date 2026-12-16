@@ -15,6 +15,7 @@ from ai.release.snapshot import digest
 from ops.native import project
 from ops.lab import install, comparison_views
 from ops.session import sf
+from ops.allowance import lease
 
 ROLE = "OILGAS_DEV_COMPARE"
 WH = "OILGAS_DEV_QUERY_WH"
@@ -56,6 +57,14 @@ def main():
     t = Target("DEV", os.environ["RELEASE_ID"])
     if t.release == "R0001":
         raise PermissionError("retired")
+    with lease(
+        "compare-" + t.release, "compare", binding=os.environ["GITHUB_SHA"]
+    ) as hold:
+        _compare(t, hold)
+
+
+def _compare(t, hold):
+    hold.check()
     account = os.environ["SNOWFLAKE_ACCOUNT"]
     docs = project(t)
     args = dict(
@@ -68,10 +77,11 @@ def main():
         token=token(),
         enable_server_session_keep_alive_auto_detection=False,
         session_parameters={
-            "QUERY_TAG": "OILGAS_ACTIONS_COMPARE",
+            "QUERY_TAG": "OILGAS_ACTIONS_COMPARE_" + t.release + "_" + hold.id,
             "STATEMENT_TIMEOUT_IN_SECONDS": 60,
         },
     )
+    hold.check()
     with sf.connect(**args) as db:
         c = db.cursor()
         c.execute("use secondary roles none")
@@ -90,6 +100,7 @@ def main():
         else:
             raise PermissionError("unexpected access")
         for _ in range(12):
+            hold.check()
             if (
                 c.execute("show warehouses like 'OILGAS_DEV_QUERY_WH'").fetchone()[1]
                 == "STARTED"
@@ -103,6 +114,7 @@ def main():
         resources = views(t)
         definitions = [resources[key] for key in scope]
         for v in definitions:
+            hold.check()
             name = v["name"].split(".")[-1]
             if not c.execute(
                 f"show semantic views like '{name}' in schema {sqlschema}"
@@ -129,8 +141,11 @@ def main():
             env = {
                 k: v
                 for k, v in os.environ.items()
-                if not k.startswith(("ACTIONS_", "GITHUB_", "SNOWFLAKE_"))
+                if not k.startswith(
+                    ("ACTIONS_", "GITHUB_", "SNOWFLAKE_", "OILGAS_ALLOWANCE_")
+                )
             }
+            hold.check()
             env.update(
                 DBT_ENV_SECRET_SERVER=account,
                 DBT_ENV_SECRET_JOB=token(),
@@ -140,7 +155,7 @@ def main():
                 ["dbt", "build", "--target", "dev", "--profiles-dir", d],
                 cwd=d,
                 env=env,
-                timeout=150,
+                timeout=min(150, hold.remaining()),
                 capture_output=True,
             )
             if run.returncode:
@@ -165,6 +180,7 @@ def main():
                 continue
             hashes = []
             for path in ("SQLJOB", "DBTJOB"):
+                hold.check()
                 query = sql.replace(
                     t.ai + ".", t.db + "." + path + "_" + t.release + "."
                 )
@@ -176,6 +192,7 @@ def main():
             if not rows or len(set(hashes)) != 1:
                 raise ValueError("different outputs")
         for path in ("SQLJOB", "DBTJOB"):
+            hold.check()
             install(c, t, path)
 
 

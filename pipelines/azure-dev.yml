@@ -24,7 +24,7 @@ jobs:
       git merge-base --is-ancestor "$REVIEWED_SHA" refs/remotes/origin/main
       python3.12 -m venv "$AGENT_TEMPDIRECTORY/dev-$BUILD_BUILDID"
       source "$AGENT_TEMPDIRECTORY/dev-$BUILD_BUILDID/bin/activate"
-      python -m pip install -r requirements.txt
+      python -m pip install --require-hashes -r requirements.lock
       dbt deps --project-dir dbt --profiles-dir dbt --target local
       python -m ai.ci.check
       python -m unittest discover -s tests
@@ -42,6 +42,12 @@ jobs:
       DELIVERY_STEP: $(DeliveryStep)
       RELEASE_ID: $(ReleaseId)
       OILGAS_DEV_ALLOWED: $(DevAllowed)
+      OILGAS_ALLOWANCE_POLICY: $(AllowancePolicyPath)
+      OILGAS_ALLOWANCE_KEY: $(AllowancePublicKeyPath)
+      OILGAS_ALLOWANCE_DB: $(AllowanceDatabase)
+      OILGAS_REVIEW_FILE: $(ReviewPath)
+      OILGAS_REVIEW_KEY: $(ReviewPublicKey)
+      OILGAS_REVIEW_DIGEST: $(ReviewDigest)
       OILGAS_SECURE_FILE: $(devKey.secureFilePath)
       OILGAS_KEY_PASSPHRASE: $(DevKeyPassphrase)
       SNOWFLAKE_USER: OILGAS_DEV_CI_SVC

@@ -29,7 +29,36 @@ def verified_queries(target):
     return result
 
 
-def reviewed(cur, t, checksum, as_of):
+def serving_members(cur, t, checksum, as_of, *, manifest):
+    """Read the live release-scoped view without exposing private review records."""
+    from datetime import date, datetime, timezone
+    from ai.knowledge.authorization import future
+
+    future(t)
+    if (
+        not manifest
+        or manifest["environment"] != t.env
+        or manifest["release"] != t.release
+        or manifest["config"]["as_of"] != as_of
+        or manifest["corpus"] != checksum
+        or not manifest["config"]["review_digest"]
+        or date.fromisoformat(as_of) > datetime.now(timezone.utc).date()
+    ):
+        raise PermissionError("missing serving authorization")
+    rows = records(
+        cur.execute(
+            f"""select doc_id as doc, revision_id as revision, content_hash, stage_path as address,
+            scope_name as scope, domain, iff(scope_name='knowledge',title,null) as title
+            from {t.schema("KNOWLEDGE")}.APPROVED_DOCUMENT_REVISIONS
+            order by iff(scope_name='knowledge',1,0), doc_id"""
+        )
+    )
+    if not rows or digest(rows) != checksum:
+        raise PermissionError("review changed or revoked")
+    return rows
+
+
+def reviewed(cur, t, checksum, as_of, *, manifest=None):
     # Reconstruct the registered corpus in the original deterministic file order.
     rows = records(
         cur.execute(
@@ -47,6 +76,40 @@ def reviewed(cur, t, checksum, as_of):
         or len({r["doc"] for r in rows}) != len(rows)
     ):
         raise PermissionError("corpus review or effective date mismatch")
+    if int(t.release[1:]) > 8:
+        from ai.knowledge.authorization import for_manifest
+
+        if not manifest or (manifest["environment"], manifest["release"]) != (
+            t.env,
+            t.release,
+        ):
+            raise PermissionError("missing release review")
+        review = for_manifest(manifest)
+        decisions = records(
+            cur.execute(
+                f"""select doc_id, reviewer, title, publisher, license_note, status, effective_date
+                from {t.db}.KNOWLEDGE.APPROVED_REVISIONS where release_id=%s""",
+                (t.release,),
+            )
+        )
+        expected = review["decisions"]
+        if (
+            rows != review["documents"]
+            or len(decisions) != len(expected)
+            or {row["doc_id"] for row in decisions} != expected.keys()
+        ):
+            raise PermissionError("revision membership drift")
+        for row in decisions:
+            decision = expected[row["doc_id"]]
+            if (
+                str(row["effective_date"]) != decision["effective"]
+                or row["license_note"] != decision["license"]
+                or any(
+                    row[k] != decision[k]
+                    for k in ("reviewer", "title", "publisher", "status")
+                )
+            ):
+                raise PermissionError("revision decision drift")
     return rows
 
 
@@ -65,6 +128,8 @@ def deploy(candidate, artifacts, folder, corpus, *, wait_seconds=300):
 
     class Run:
         def sql(self, sql, params=None):
+            if getattr(candidate, "hold", None) is not None:
+                candidate.hold.check()
             return cur.execute(sql, params)
 
     runner = Run()

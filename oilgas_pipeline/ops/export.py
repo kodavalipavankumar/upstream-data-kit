@@ -19,7 +19,7 @@ FORBIDDEN = re.compile(
 ALLOWED = re.compile(
     r"\.git(?:ignore|attributes)|README\.md|\.github/workflows/[\w-]+\.yml|"
     r"pipelines/[\w-]+\.yml|download_kit/(?:(?:tests/)?\w+\.py|catalog\.json|source_notes\.json)|"
-    r"oilgas_pipeline/(?:\w+\.py|requirements\.txt|config\.toml|"
+    r"oilgas_pipeline/(?:\w+\.py|requirements\.(?:txt|lock)|config\.toml|"
     r"(?:ops|oilgas|tests|schema_design)/(?:\w+/)*\w+\.py|ops/\w+\.sql|"
     r"schema_design/results/keys\.json|tests/fixtures/synthetic_documents/[\w/-]+\.txt|"
     r"docs/implementation/\w+\.(?:py|sql)|docs/architecture/SYSTEM_ARCHITECTURE\.md|"
