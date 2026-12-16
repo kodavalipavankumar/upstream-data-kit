@@ -13,7 +13,7 @@ import yaml
 from ai.ci.semantic import Target, views
 from ai.release.snapshot import digest
 from ops.native import project
-from ops.lab import install
+from ops.lab import install, comparison_views
 from ops.session import sf
 
 ROLE = "OILGAS_DEV_COMPARE"
@@ -43,7 +43,13 @@ def token():
     )
     if res.status_code != 200:
         raise PermissionError("identity")
-    return res.json()["value"]
+    from ai.ci.identity import verify
+
+    return verify(
+        res.json()["value"],
+        dict(e, OILGAS_AUDIENCE="oilgas-compare-" + e["GITHUB_REPOSITORY_ID"]),
+        "compare",
+    )
 
 
 def main():
@@ -93,7 +99,9 @@ def main():
         else:
             raise TimeoutError("comparison warehouse not open")
         sqlschema = t.db + ".SQLJOB_" + t.release
-        definitions = [views(t)[key] for key in ("SV01", "SV06")]
+        scope = comparison_views(t)
+        resources = views(t)
+        definitions = [resources[key] for key in scope]
         for v in definitions:
             name = v["name"].split(".")[-1]
             if not c.execute(
@@ -132,7 +140,7 @@ def main():
                 ["dbt", "build", "--target", "dev", "--profiles-dir", d],
                 cwd=d,
                 env=env,
-                timeout=85,
+                timeout=150,
                 capture_output=True,
             )
             if run.returncode:
@@ -145,23 +153,30 @@ def main():
             results = json.loads((Path(d) / "target/run_results.json").read_text())[
                 "results"
             ]
-            if len(results) != 2 or any(x["status"] != "success" for x in results):
+            if len(results) != len(definitions) or any(
+                x["status"] != "success" for x in results
+            ):
                 raise ValueError("dbt incomplete")
             print("dbt models", len(results))
-        for path in ("SQLJOB", "DBTJOB"):
-            install(c, t, path)
-        for v in definitions:
-            query = re.search(r"SQL '(SELECT [^']+)'", v["ddl"])[1]
+        from ai.ci.full import verified_queries
+
+        for key, sql in verified_queries(t).items():
+            if key.split("_")[0] not in scope:
+                continue
             hashes = []
             for path in ("SQLJOB", "DBTJOB"):
+                query = sql.replace(
+                    t.ai + ".", t.db + "." + path + "_" + t.release + "."
+                )
                 rows = c.execute(
-                    query.replace(t.ai + ".", t.db + "." + path + "_" + t.release + ".")
-                    + " order by all"
+                    "select * from (" + query + ") order by all"
                 ).fetchall()
                 hashes.append(digest(rows))
-                print(v["name"].split(".")[-1], path, len(rows), hashes[-1], c.sfqid)
+                print(key, path, len(rows), hashes[-1], c.sfqid)
             if not rows or len(set(hashes)) != 1:
                 raise ValueError("different outputs")
+        for path in ("SQLJOB", "DBTJOB"):
+            install(c, t, path)
 
 
 if __name__ == "__main__":

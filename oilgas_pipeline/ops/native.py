@@ -1,11 +1,11 @@
-"""Isolated two-view SQL and native dbt lab against the runner-built DEV Gold snapshot."""
+"""Isolated SQL and native dbt lab against the runner-built DEV Gold snapshot."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import re
 import json
 import yaml
 from ai.ci.semantic import views
+from ops.lab import comparison_views
 from ai.release.snapshot import sha, digest
 from ops.session import OUT, HERE, sf, safe_message
 
@@ -39,10 +39,11 @@ def project(t):
             HERE / "dbt/macros/materializations/semantic_view.sql"
         ).read_text(),
     }
-    for key in ("SV01", "SV06"):
-        v = views(t)[key]
+    resources = views(t)
+    for key in comparison_views(t):
+        v = resources[key]
         name = v["name"].split(".")[-1]
-        # Freeze the evaluated refs to the same R0001 Gold as the SQL probe.
+        # Freeze the evaluated refs to the same release Gold as the SQL probe.
         definition = v["ddl"].removeprefix("create semantic view " + v["name"] + " ")
         files["models/" + name.lower() + ".sql"] = (
             "{{ config(materialized='semantic_view') }}\n"
@@ -55,8 +56,11 @@ def run(r, t, op, budget):
     if not op.isidentifier() or r.role != "OILGAS_DEV_CI":
         raise PermissionError("lab")
     files = project(t)
-    stage = "@" + t.db + ".OPS.WORK_" + t.release + "/" + op + "/"
-    obj = t.ai + ".NATIVE_" + op.upper()
+    schema = t.db + ".DBT_" + t.release
+    stage = "@" + schema + ".ARTIFACTS/" + op + "/"
+    obj = schema + ".NATIVE_" + op.upper()
+    if r.rows("list " + stage):
+        raise ValueError("non-empty native inputs")
     with TemporaryDirectory() as tmp:
         for rel, content in files.items():
             p = Path(tmp) / rel
@@ -72,32 +76,38 @@ def run(r, t, op, budget):
             if sha(dest / p.name) != sha(p):
                 raise ValueError("native inputs differ")
     budget.reserve(op, "serverless", 90)
+    completed = False
     try:
         r.sql(f"create dbt project {obj} from '{stage}' default_target='dev'")
         print("native project", r.cur.sfqid, flush=True)
         res = r.sql(f"execute dbt project {obj} args='build --target dev'").fetchall()
+        completed = True
         print("native build", r.cur.sfqid, digest(res), flush=True)
     except sf.Error as e:
         print("native", safe_message(e), r.cur.sfqid)
     out = {}
-    for key in ("SV01", "SV06"):
-        v = views(t)[key]
+    resources = views(t)
+    for key in comparison_views(t):
+        v = resources[key]
         schema = t.db + ".SQL_" + t.release + "."
         name = v["name"].split(".")[-1]
         if not r.rows(
             "show semantic views like '" + name + "' in schema " + schema[:-1]
         ):
             r.sql(v["ddl"].replace(v["name"], schema + name))
-        query = re.search(r"SQL '(SELECT [^']+)'", v["ddl"])[1]
+    from ai.ci.full import verified_queries
+
+    scope = comparison_views(t)
+    for key, query in verified_queries(t).items():
+        if key.split("_")[0] not in scope:
+            continue
         result = {}
         for prefix in ("AI", "SQL", "DBT"):
             try:
-                rows = r.sql(
-                    query.replace(
-                        v["name"], t.db + "." + prefix + "_" + t.release + "." + name
-                    )
-                    + " order by all"
-                ).fetchall()
+                sql = query.replace(
+                    t.ai + ".", t.db + "." + prefix + "_" + t.release + "."
+                )
+                rows = r.sql("select * from (" + sql + ") order by all").fetchall()
                 result[prefix] = dict(
                     query=r.cur.sfqid, count=len(rows), checksum=digest(rows)
                 )
@@ -105,4 +115,16 @@ def run(r, t, op, budget):
                 print(key, prefix, safe_message(e))
         out[key] = result
         print(key, list(result), len({s["checksum"] for s in result.values()}))
-    (OUT / (op + ".json")).write_text(json.dumps(out))
+    with (OUT / (op + ".json")).open("x") as f:
+        json.dump(out, f)
+    if (
+        not completed
+        or not out
+        or any(
+            set(routes) != {"AI", "SQL", "DBT"}
+            or len({x["checksum"] for x in routes.values()}) != 1
+            or not all(x["count"] for x in routes.values())
+            for routes in out.values()
+        )
+    ):
+        raise ValueError("native deployment parity incomplete")

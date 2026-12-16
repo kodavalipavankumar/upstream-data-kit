@@ -332,3 +332,16 @@ def warehouse(r, budget, operation, role, seconds=120, kind="QUERY", *, service=
             for w in r.rows("show warehouses")
         ):
             r.sql(f"alter warehouse {name} suspend", "administrative suspension")
+        # A successful ALTER can return before SHOW reaches SUSPENDED.
+        # Never let the next window inherit a running warehouse.
+        until = time.monotonic() + 60
+        while True:
+            (row,) = [w for w in r.rows("show warehouses") if w["name"] == name]
+            if (
+                row["state"] == "SUSPENDED"
+                and str(row["auto_resume"]).lower() == "false"
+            ):
+                break
+            if time.monotonic() >= until:
+                raise TimeoutError("verify warehouse suspension")
+            time.sleep(1)

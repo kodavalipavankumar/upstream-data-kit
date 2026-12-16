@@ -1,4 +1,4 @@
-"""The same two specialists and router on the three isolated DEV delivery paths."""
+"""Compare the same DEV graph on three delivery paths. Preserve historical thin probes."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,15 +19,61 @@ def schema(t, path):
     return t.db + "." + path + "_" + t.release
 
 
+def comparison_views(t):
+    from ai.knowledge.succession import REPLACEMENTS
+
+    if t.env != "DEV":
+        raise PermissionError("DEV comparison only")
+    return tuple(sorted(views(t))) if t.release in REPLACEMENTS else ("SV01", "SV06")
+
+
 def views_for(t, path):
     target = schema(t, path)
+    resources = views(t)
     return [
-        views(t)[k]["ddl"].replace(t.ai + ".", target + ".") for k in ("SV01", "SV06")
+        resources[k]["ddl"].replace(t.ai + ".", target + ".")
+        for k in comparison_views(t)
     ]
 
 
 def specs(t, path):
     target = schema(t, path)
+    if len(comparison_views(t)) > 2:
+        # All paths use identical Search, stage and custom tool dependencies.
+        # Only the newly created agents, toolsets and semantic resources move.
+        from ai.knowledge.succession import SOURCE, CORPUS
+        from ai.release.package import package
+
+        docs, _ = package(t, SOURCE, "2026-12-15", thin=False, corpus=CORPUS)
+        local_names = {v["name"] for v in views(t).values()}
+        local_names.update(
+            t.ai + "." + key.split("/")[1].upper()
+            for key in docs
+            if key.endswith("/agent_spec.yaml")
+        )
+        output = {}
+        for key, data in docs.items():
+            if not key.endswith("/agent_spec.yaml"):
+                continue
+            # Rewrite logical mappings in orchestration instructions as well as
+            # tool resources. Do not rebind shared Search or function references.
+            for name in sorted(local_names, key=len, reverse=True):
+                data = data.replace(name, target + "." + name.split(".")[-1])
+            obj = yaml.safe_load(data)
+            if any(n in data for n in local_names):
+                raise ValueError("mixed comparison bindings")
+            output[key.split("/")[1].upper()] = yaml.safe_dump(
+                obj, sort_keys=False, allow_unicode=True
+            )
+        return dict(
+            sorted(
+                output.items(),
+                key=lambda pair: (
+                    pair[0] in {"MASTER_ORCHESTRATOR", "TOOLSET_AGENT"},
+                    pair[0],
+                ),
+            )
+        )
     docs = render(t, thin=True, model="claude-haiku-4-5")
     return {
         a: docs["agents/" + a.lower() + "/agent_spec.yaml"].replace(
@@ -48,9 +94,10 @@ def install(c, t, path):
         raise PermissionError("identity")
     result = {}
     existing = {x["name"] for x in records(c.execute("show agents in schema " + dest))}
-    if existing - set(AGENTS):
+    expected = specs(t, path)
+    if existing - set(expected):
         raise PermissionError("unexpected deployment")
-    for name, body in specs(t, path).items():
+    for name, body in expected.items():
         start = monotonic()
         agent = dest + "." + name
         if "$$" in body:

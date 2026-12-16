@@ -57,12 +57,23 @@ def comparison(t):
     yield f"GRANT USAGE ON DATABASE {t.db} TO ROLE {role};"
     yield f"GRANT USAGE ON WAREHOUSE OILGAS_DEV_QUERY_WH TO ROLE {role};"
     yield f"GRANT USAGE ON SCHEMA {t.schema('MART')} TO ROLE {role};"
-    for name in ("FCT_PRODUCTION_MONTHLY", "FCT_FRAC_JOB", "DIM_WELL"):
+    from ops.lab import comparison_views
+    from ai.ci.semantic import views
+
+    resources = views(t)
+    for name in sorted(
+        {n.split(".")[-1] for k in comparison_views(t) for n in resources[k]["depends"]}
+    ):
         yield f"GRANT SELECT ON TABLE {t.schema('MART')}.{name} TO ROLE {role};"
+    if len(comparison_views(t)) > 2:
+        yield f"GRANT USAGE ON SCHEMA {t.db}.OPS TO ROLE {role};"
+        yield f"GRANT READ ON STAGE {t.db}.OPS.SEALED_{t.release} TO ROLE {role};"
     for name in ("SQLJOB", "DBTJOB"):
         schema = f"{t.db}.{name}_{t.release}"
         yield f"CREATE SCHEMA {schema} WITH MANAGED ACCESS;"
-        yield f"GRANT USAGE, CREATE SEMANTIC VIEW ON SCHEMA {schema} TO ROLE {role};"
+        yield f"GRANT USAGE, CREATE SEMANTIC VIEW, CREATE AGENT ON SCHEMA {schema} TO ROLE {role};"
+        yield f"CREATE STAGE {schema}.ARTIFACTS ENCRYPTION=(TYPE='SNOWFLAKE_SSE');"
+        yield f"GRANT READ, WRITE ON STAGE {schema}.ARTIFACTS TO ROLE {role};"
 
 
 def control_grants():
@@ -74,6 +85,7 @@ def control_grants():
         yield f"GRANT USAGE ON SCHEMA {plane} TO ROLE {role};"
     for table in ("ACTIVE_RELEASE", "RELEASE_OPERATIONS"):
         yield f"GRANT SELECT ON TABLE {plane}.{table} TO ROLE OILGAS_PROD_PROMOTE;"
+    yield f"GRANT SELECT ON TABLE {plane}.HARNESS_POLICY TO ROLE OILGAS_VALIDATOR;"
     for table in ("VALIDATION_ATTESTATION", "ROUTE_SMOKE"):
         yield f"GRANT INSERT ON TABLE {plane}.{table} TO ROLE OILGAS_VALIDATOR;"
     yield f"GRANT USAGE ON PROCEDURE {plane}.MOVE_ROUTE(VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR) TO ROLE OILGAS_PROD_PROMOTE;"
@@ -104,8 +116,12 @@ if __name__ == "__main__":
             p.error(
                 "Specify the observed subject format with --owner-id or --legacy-subject"
             )
-        if t.env != "DEV" or not a.job or not a.repository_id:
-            p.error("DEV jobs require repository ID and job")
+        if (
+            not a.job
+            or not a.repository_id
+            or (t.env == "PROD") != (a.job == "production")
+        ):
+            p.error("require the matching environment, repository ID and job")
         print(
             identity(a.repository, a.repository_id, a.job, owner_id=a.owner_id)[
                 ["bind", "open", "close", "unbind"].index(a.step)

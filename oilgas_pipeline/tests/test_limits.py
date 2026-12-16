@@ -90,6 +90,30 @@ class Limits(unittest.TestCase):
             with warehouse(fake, self.b, "probe", "ACCOUNTADMIN"):
                 self.fail()
 
+    def test_delayed_suspend(self):
+        from unittest.mock import patch
+
+        fake = Fixture()
+        rows = fake.rows
+        pending = ["SUSPENDING", "SUSPENDED"]
+
+        def delayed(statement):
+            result = rows(statement)
+            if (
+                statement == "show warehouses"
+                and getattr(fake, "stop", False)
+                and not fake.start
+            ):
+                result[0]["state"] = pending.pop(0)
+            return result
+
+        fake.rows = delayed
+        with patch("ops.limits.time.sleep") as sleep:
+            with warehouse(fake, self.b, "two_windows", "DEV_AUTHOR"):
+                fake.stop = True
+            sleep.assert_called_once_with(1)
+        self.assertFalse(pending)
+
     def test_suspend_after_failure(self):
         fake = Fixture()
         with self.assertRaises(ArithmeticError):
