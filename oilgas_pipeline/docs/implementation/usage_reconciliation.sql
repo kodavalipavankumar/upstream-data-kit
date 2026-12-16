@@ -24,7 +24,11 @@ WHERE start_time >= '2026-12-13' AND warehouse_name IN
 GROUP BY warehouse_name;
 
 -- Diagnostic subledgers. Never sum them again into the account totals.
-SELECT start_time, request_id, parent_request_id, agent_database_name, agent_name, token_credits
+SELECT start_time, end_time, request_id, parent_request_id, agent_database_name, agent_schema_name,
+       agent_name, token_credits, tokens, thread_id, metadata:role_name::string as role_name,
+       metadata:sql_query_credits::number(38,12) as sql_credits,
+       metadata:ai_functions_credits::number(38,12) as function_credits,
+       tokens_granular, credits_granular
 FROM snowflake.account_usage.cortex_agent_usage_history
 WHERE start_time >= '2026-12-13' AND agent_database_name IN ('OILGAS_GOLD_DEV','OILGAS_GOLD_PROD')
 ORDER BY 1,2;
@@ -37,3 +41,13 @@ SELECT query_id, start_time, role_name, warehouse_name, query_tag, execution_sta
 FROM snowflake.account_usage.query_history
 WHERE start_time >= '2026-12-13' AND (startswith(role_name,'OILGAS_') OR startswith(query_tag,'OILGAS_'))
 ORDER BY start_time, query_id;
+
+-- Keep the native hourly grain. Do not join these arrays or add these diagnostic costs to billed totals.
+SELECT start_time, end_time, query_id, warehouse_id, role_names[0]::string AS principal_role,
+       model_name, function_name, credits, metrics
+FROM snowflake.account_usage.cortex_ai_functions_usage_history
+WHERE start_time >= '2026-12-13' AND startswith(role_names[0]::string,'OILGAS_');
+
+SELECT usage_date,database_name,schema_name,service_name,service_id,consumption_type,credits,model_name,tokens
+FROM snowflake.account_usage.cortex_search_daily_usage_history
+WHERE usage_date >= '2026-12-13' AND startswith(database_name,'OILGAS_');

@@ -26,7 +26,7 @@ select m.release_id,m.digest,
        v.evidence_hash
 from single_manifest m
 join validated v on m.release_id=v.release_id and m.digest=v.digest and m.definition=v.observed_definition
-where m.release_id <> 'R0001'
+where m.release_id not in ('R0001','R0002')
   and regexp_like(m.release_id,'R[0-9]{4,10}')
   and regexp_like(m.digest,'[0-9a-f]{64}')
   and regexp_like(m.definition:master_version::varchar,'VERSION[$][1-9][0-9]*')

@@ -7,6 +7,30 @@ from hashlib import sha256
 from ai.release.snapshot import digest
 
 
+def scan_result(run, query, columns, shown):
+    """Same-user readback for complete child results. Never rerun generated SQL."""
+    from collections import Counter
+
+    if (
+        not re.fullmatch("[0-9a-f-]{36}", query)
+        or not columns
+        or len(set(columns)) != len(columns)
+    ):
+        raise ValueError("invalid result binding")
+    cur = run.sql("select * from table(result_scan(%s))", params=(query,))
+    if [d[0].upper() for d in cur.description] != columns:
+        raise ValueError("result columns")
+
+    def normalize(rows):
+        return Counter(
+            tuple(None if cell is None else str(cell) for cell in row) for row in rows
+        )
+
+    if normalize(cur.fetchmany(len(shown) + 1)) != normalize(shown) or not cur.sfqid:
+        raise ValueError("result readback mismatch")
+    return cur.sfqid
+
+
 def monitor_sql(t, name):
     if not re.fullmatch("[A-Z0-9_]+", name):
         raise ValueError("agent")
@@ -330,7 +354,7 @@ def route_proof(t, response, events, pins, *, thread=None, conversation=None):
                     raise ValueError("conflicting displayed table")
         data = table["result_set"]["data"]
         if (
-            q["rows_produced"] != row["nrows"]
+            q.get("rows_written_to_result", q.get("rows_produced")) != row["nrows"]
             or len(data) != row["nrows"]
             or row["status"] != "200"
         ):

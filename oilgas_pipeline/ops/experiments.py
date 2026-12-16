@@ -383,7 +383,7 @@ def collect(
                 except sf.Error as e:
                     print(name, safe_message(e))
             if a.deadline - time.monotonic() > 10:
-                rows = v.rows(f"""select query_id,role_name,warehouse_name,execution_status,rows_produced,sha2(query_text,256) sql_sha
+                rows = v.rows(f"""select query_id,role_name,warehouse_name,execution_status,rows_produced,rows_written_to_result,sha2(query_text,256) sql_sha
                  from table({t.db}.information_schema.query_history_by_user(result_limit=>5000))
                  where role_name='{v.role}' and start_time>=dateadd(hour,-2,current_timestamp())""")
                 evidence["events"]["history"] = dict(query=v.cur.sfqid, rows=rows)

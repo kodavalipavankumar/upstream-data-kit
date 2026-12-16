@@ -32,7 +32,7 @@ def execute(
 ):
     if (
         not re.fullmatch("[a-z0-9_-]{1,28}", operation)
-        or sum(x is not None for x in (lateral, year, report)) != 1
+        or sum(x is not None for x in (lateral, year, report)) > 1
     ):
         raise ValueError("choose one investigation scope")
     cfg = json.loads((folder / "candidate.json").read_bytes())
@@ -53,6 +53,11 @@ def execute(
     )
     if report is not None:
         roles = ("VOLVE_AGENT", "DOCUMENTS_AGENT")
+    auto = year is None and lateral is None and report is None
+    if auto:
+        from ai.orchestration.explicit import ALLOWED
+
+        roles = tuple(sorted(ALLOWED))
     pins = {k: deployment["pins"][k] for k in roles}
     specs = {}
     for name in pins:
@@ -86,6 +91,7 @@ def execute(
             corpus=cfg["corpus"],
             versions=pins,
             grants=rights,
+            scopes=["structured"],
         )
 
         @contextmanager
@@ -144,11 +150,15 @@ def execute(
             contracts, proof = incident(
                 v, t, cfg["corpus"], cfg["config"]["as_of"], *report
             )
-        else:
+        elif year is not None:
             contracts = {"VOLVE_AGENT": production(t, year)}
         result = None
         try:
-            result = asyncio.run(engine.execute(question, contracts, bridge=bridge))
+            result = asyncio.run(
+                engine.ask(question, cfg["config"]["as_of"])
+                if auto
+                else engine.execute(question, contracts, bridge=bridge)
+            )
             return result
         finally:
             with evidence.open("xb") as f:
@@ -172,7 +182,7 @@ def main():
     ap.add_argument("manifest_sha256")
     ap.add_argument("operation")
     ap.add_argument("meter", type=Path, help="verified receipt prefix")
-    group = ap.add_mutually_exclusive_group(required=True)
+    group = ap.add_mutually_exclusive_group()
     group.add_argument("--lateral")
     group.add_argument("--year", type=int)
     group.add_argument("--report", nargs=3, metavar=("WELL", "DAY", "PHRASE"))

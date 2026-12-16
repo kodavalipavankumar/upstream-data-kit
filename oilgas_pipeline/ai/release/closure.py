@@ -50,6 +50,7 @@ def resolve(files, manifest, dbt, executed=None):
         manifest["config"]["as_of"],
         thin=False,
         corpus=manifest["corpus"],
+        mode=manifest["mode"],
     )
     if (
         any(files.get(k) != v for k, v in expected.items())
@@ -146,8 +147,24 @@ def resolve(files, manifest, dbt, executed=None):
             key = t.ai + "." + name
             spec = yaml.safe_load(body)
             hashes[key] = manifest["rendered"][path]
+            native = {}
+            for entry in spec.get("skills", []):
+                code = entry["name"]
+                path = f"skills/{code}/SKILL.md"
+                location = f"@{t.db}.OPS.SEALED_{t.release}/rendered/skills/{code}"
+                if (
+                    code in native
+                    or code not in skills
+                    or entry["source"] != {"type": "STAGE", "path": location}
+                    or manifest["rendered"].get(path) != skills[code]
+                ):
+                    raise ValueError("unverified native skill")
+                native[code] = location
             for code, h in skills.items():
-                if skill(code) in spec["instructions"]["orchestration"]:
+                if (
+                    code in native
+                    or skill(code) in spec["instructions"]["orchestration"]
+                ):
                     node = "skill/" + code
                     hashes[node] = h
                     edges[node] = []
@@ -168,6 +185,13 @@ def resolve(files, manifest, dbt, executed=None):
         cfg = read("agents/registry.yaml")[a]
         if not {resolved_views[s]["name"] for s in cfg["views"]} <= set(edges[key]):
             raise ValueError("missing specialist view")
+    if "knowledge/authorization.json" in files:
+        for rel in ("knowledge/authorization.json", "knowledge/ontology.json"):
+            hashes[rel] = manifest["rendered"][rel]
+            edges[rel] = []
+            edges["retrieval-policy"].append(rel)
+        for name in agents - {ROOT_AGENT}:
+            edges[t.ai + "." + name].append("retrieval-policy")
     ordered = order(edges)
     if hashes.keys() != edges.keys():
         raise ValueError("unhashed dependency")

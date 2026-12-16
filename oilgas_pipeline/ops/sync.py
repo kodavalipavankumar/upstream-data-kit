@@ -30,6 +30,9 @@ def sync(env):
     )
     if issuer.status_code != 200:
         raise PermissionError("OIDC unavailable")
+    from ai.ci.identity import verify
+
+    assertion = verify(issuer.json()["value"], env, "sync")
     role = "OILGAS_GIT_SYNC"
     reader = env.pop("REPOSITORY_READER")
     if not re.fullmatch(r"[a-zA-Z0-9_.-]{24,1024}", reader):
@@ -45,7 +48,7 @@ def sync(env):
             role=role,
             authenticator="WORKLOAD_IDENTITY",
             workload_identity_provider="OIDC",
-            token=issuer.json()["value"],
+            token=assertion,
             login_timeout=25,
             network_timeout=45,
             enable_server_session_keep_alive_auto_detection=False,

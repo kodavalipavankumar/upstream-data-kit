@@ -21,7 +21,7 @@ def named(rows):
 
 def readback(cur, stage, expected):
     if not re.fullmatch(
-        r"@OILGAS_GOLD_(DEV|PROD)\.(OPS\.WORK_R\d+/(source|rendered)|AI_R\d+\.ORIGINALS)",
+        r"@OILGAS_GOLD_(DEV|PROD)\.(OPS\.(?:WORK|SEALED)_R\d+/(source|rendered)|AI_R\d+\.ORIGINALS)",
         stage,
     ):
         raise ValueError("stage")
@@ -47,6 +47,8 @@ class Candidate:
 
     def __init__(self, cur, manifest, directory, approved_snapshot):
         self.t = Target(manifest["environment"], manifest["release"])
+        if self.t.release in ("R0001", "R0002"):
+            raise PermissionError("immutable historical release")
         self.cur = cur
         if (
             (self.t.env == "PROD" and not manifest["config"]["enable_corpus"])
@@ -137,8 +139,12 @@ class Candidate:
 
     def verify_snapshot(self):
         """Resume only an exact full snapshot, before any candidate DDL is retried."""
-        if self.t.env != "DEV" or self.staged or self.journal.stat().st_size:
-            raise PermissionError("only a fresh DEV recovery attempt")
+        if (
+            (self.t.env != "DEV" and self.t.release not in ("R0007", "R0008"))
+            or self.staged
+            or self.journal.stat().st_size
+        ):
+            raise PermissionError("only a fresh staging recovery attempt")
         for kind, name in (("source", "inputs"), ("rendered", "rendered")):
             readback(self.cur, self.stage + "/" + kind, self.manifest[name])
         if len(
@@ -174,6 +180,22 @@ class Candidate:
             raise ValueError("unverified stage")
         if digest(corpus) != self.manifest["corpus"] or not corpus:
             raise ValueError("reviewed corpus mismatch")
+        if "knowledge/authorization.json" in self.manifest["rendered"]:
+            from ai.knowledge.succession import validate_glossary
+            from ops.session import records
+            from ai.release.archive import inspect
+
+            inspect(self.root.parent, self.manifest)
+            validate_glossary(
+                records(
+                    self.run(
+                        "verify_glossary",
+                        "select * from " + self.t.schema("KNOWLEDGE") + ".GLOSSARY",
+                    )
+                )
+            )
+            stage = f"@{self.t.db}.OPS.SEALED_{self.t.release}/rendered"
+            readback(self.cur, stage, self.manifest["rendered"])
         inv = inventory(dbt_dir, self.t.env.lower(), self.t.release)
         files = {p: self.text(p) for p in self.manifest["rendered"]}
         dbt = json.loads((Path(dbt_dir) / "manifest.json").read_bytes())

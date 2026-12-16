@@ -19,3 +19,5 @@ PyYAML==6.0.4
 Jinja2==3.1.6
 jsonschema==4.26.0
 requests==2.34.2
+PyJWT==2.15.1
+cryptography==50.0.2

@@ -63,7 +63,14 @@ class Run:
             raise TimeoutError("warehouse window closed")
         status = "FAILED"
         try:
-            result = self.cur.execute(sql, params)
+            # The connector submits a server cancellation when its timer expires.
+            # Only a server error or a history event can confirm cancellation.
+            if self.deadline is None:
+                result = self.cur.execute(sql, params)
+            else:
+                result = self.cur.execute(
+                    sql, params, timeout=max(1, int(self.deadline - start))
+                )
             status = "OK"
             return result
         except sf.Error as exc:

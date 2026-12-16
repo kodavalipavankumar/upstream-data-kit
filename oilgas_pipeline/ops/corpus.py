@@ -78,6 +78,16 @@ def register(r, t, source, *, review=None, approved=None):
     from datetime import date
 
     entries = corpus(source)
+    from ai.knowledge.succession import REPLACEMENTS, carry
+
+    if t.release in REPLACEMENTS:
+        original = json.loads((OUT / "owner-R0002-b.json").read_bytes())
+        if (
+            not review
+            or review != carry(t, original, entries, review["authorization"]["as_of"])
+            or approved != digest(review)
+        ):
+            raise PermissionError("replacement review required")
     if t.env == "PROD":
         if r.role != "OILGAS_RELEASE_OWNER" or not review or digest(review) != approved:
             raise PermissionError("protected review required")

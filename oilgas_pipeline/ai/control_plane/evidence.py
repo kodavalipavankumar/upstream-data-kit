@@ -37,6 +37,8 @@ def _owner(run, role):
 
 
 def seal(run, graph, observed, expected):
+    if graph["release"] in ("R0001", "R0002"):
+        raise PermissionError("immutable historical seal")
     _owner(run, "RELEASE_OWNER")
     item = definition(graph, observed, expected)
     if run.sql(
@@ -54,7 +56,9 @@ def seal(run, graph, observed, expected):
     return digest(item)
 
 
-def attest(run, graph, observed, expected, harness, scores, proofs):
+def attest(run, graph, observed, expected, harness, scores, proofs, *, supplement=None):
+    if graph["release"] in ("R0001", "R0002"):
+        raise PermissionError("immutable historical seal")
     _owner(run, "VALIDATOR")
     item = definition(graph, observed, expected)
     cases, suites = catalog()
@@ -79,6 +83,15 @@ def attest(run, graph, observed, expected, harness, scores, proofs):
             raise ValueError("misbound case")
     if len({p["request_id"] for p in proofs.values()}) != len(cases):
         raise ValueError("replayed proof")
+    from ai.control_plane.blind import verify
+
+    pinned = verify(
+        supplement, digest(item), harness, {p["request_id"] for p in proofs.values()}
+    )
+    if run.sql("select harness_hash from " + PLANE + "HARNESS_POLICY").fetchall() != [
+        (pinned,)
+    ]:
+        raise PermissionError("untrusted validator or custodian")
     run.sql(
         "insert into "
         + PLANE
@@ -87,8 +100,8 @@ def attest(run, graph, observed, expected, harness, scores, proofs):
         params=(
             graph["release"],
             digest(item),
-            harness,
-            digest(proofs),
+            pinned,
+            digest([proofs, supplement]),
             canonical(item).decode(),
         ),
     )
@@ -127,7 +140,7 @@ def validate_smoke(op, checksum, observations):
 
 def transition(run, op, prior, rid, checksum, action):
     _owner(run, "PROD_PROMOTE")
-    if rid == "R0001":
+    if rid in ("R0001", "R0002"):
         raise PermissionError("defective baseline")
     if action not in {"PREPARE", "ROLLBACK", "ABORT", "COMMIT"}:
         raise ValueError("unknown action")

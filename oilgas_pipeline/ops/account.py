@@ -5,11 +5,7 @@ import re
 from ai.ci.semantic import Target
 from ai.release.package import bootstrap
 
-JOBS = {
-    "sync": ("GIT_SYNC", "main", "git"),
-    "compare": ("DEV_COMPARE", "lab-compare", "compare"),
-    "candidate": ("DEV_CI", "lab-candidate", "dev"),
-}
+from ai.ci.identity import JOBS
 
 
 def identity(repository, repository_id, job, *, owner_id=None):

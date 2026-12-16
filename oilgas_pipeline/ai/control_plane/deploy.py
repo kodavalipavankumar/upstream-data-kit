@@ -42,10 +42,13 @@ def move(
     operation, digest) runs the real consumer suite and supplies case-bound receipts.
     No intake of a candidate-supplied status file. Journal recovery never repeats a commit.
     """
-    if not re.fullmatch("[a-zA-Z0-9_-]{1,64}", op) or graph["release"] == "R0001":
+    if not re.fullmatch("[a-zA-Z0-9_-]{1,64}", op) or graph["release"] in (
+        "R0001",
+        "R0002",
+    ):
         raise ValueError("target or operation")
     rid = graph["release"]
-    if prior is not None and (prior[0] == rid or prior[0] == "R0001"):
+    if prior is not None and prior[0] in (rid, "R0001", "R0002"):
         raise ValueError("prior route")
     _owner(validator, "VALIDATOR")
     _owner(owner, "RELEASE_OWNER")

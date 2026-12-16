@@ -205,10 +205,13 @@ def package(
     version=None,
     thin=True,
 ):
+    from ai.knowledge.succession import REPLACEMENTS, contract, ontology
+
+    governed = target.release in REPLACEMENTS and not thin
     if mode not in ("manual", "sql", "dbt") or (
-        mode != "dbt" and (target.env != "DEV" or not thin)
+        mode != "dbt" and (target.env != "DEV" or not (thin or governed))
     ):
-        raise ValueError("SQL-only comparison must be a thin DEV lab")
+        raise ValueError("SQL comparison requires DEV scope")
     if not re.fullmatch("[a-f0-9]{64}", snapshot) or (
         not thin and not re.fullmatch("[a-f0-9]{64}", corpus or "")
     ):
@@ -220,7 +223,22 @@ def package(
     if date.fromisoformat(as_of).isoformat() != as_of:
         raise ValueError("as_of")
     rid = target.release
-    files = render(target, thin=thin)
+    if governed:
+        policy = contract(target, snapshot, corpus, as_of)
+    files = render(target, thin=thin, native_skills=governed)
+    if governed:
+        files["knowledge/authorization.json"] = canonical(policy).decode()
+        files["knowledge/ontology.json"] = canonical(ontology(target)).decode()
+        if rid == "R0008":
+            for path in list(files):
+                if path == "agents/master_orchestrator/agent_spec.yaml":
+                    spec = yaml.safe_load(files[path])
+                    spec["instructions"]["response"] += (
+                        " Label each hypothesis separately from the measured evidence."
+                    )
+                    files[path] = yaml.safe_dump(
+                        spec, sort_keys=False, allow_unicode=True
+                    )
     selected = {
         k: v for k, v in views(target).items() if not thin or k in ("SV01", "SV06")
     }
@@ -243,7 +261,7 @@ def package(
     if mode != "dbt":
         for key, v in selected.items():
             files["semantic/" + key + ".sql"] = v["ddl"] + ";"
-    else:
+    if mode == "dbt" or governed:
         select = ["+volve_production_monthly_sv", "+frac_job_sv"] if thin else []
         files["dbt-args.json"] = json.dumps(
             ["build", "--target", target.env.lower(), "--vars", json.dumps(config)]
@@ -320,6 +338,10 @@ def write_bundle(directory, files, manifest):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body.encode())
     verify(directory / "rendered", manifest["rendered"])
+    if "knowledge/authorization.json" in files:
+        from ai.release.archive import freeze
+
+        freeze(directory, manifest)
     (directory / "candidate.json").write_bytes(canonical(manifest))
     return digest(manifest)
 

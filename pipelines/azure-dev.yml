@@ -39,6 +39,7 @@ jobs:
     workingDirectory: oilgas_pipeline
     env:
       REVIEWED_SHA: $(ReviewedSha)
+      DELIVERY_STEP: $(DeliveryStep)
       RELEASE_ID: $(ReleaseId)
       OILGAS_DEV_ALLOWED: $(DevAllowed)
       OILGAS_SECURE_FILE: $(devKey.secureFilePath)

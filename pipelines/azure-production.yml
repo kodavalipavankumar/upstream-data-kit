@@ -1,0 +1,53 @@
+# Separate restricted pipeline definition. The secure file and secret group belong only to this pipeline.
+trigger: none
+pr: none
+pool:
+  name: OilgasDelivery
+variables:
+- group: OilgasProdDeployment
+jobs:
+- job: deploy
+  condition: and(succeeded(), eq(variables['Build.SourceBranch'],'refs/heads/main'), eq(variables['Build.Reason'],'Manual'), eq(variables['Build.SourceVersion'],variables['ReviewedSha']))
+  timeoutInMinutes: 35
+  steps:
+  - checkout: self
+    clean: true
+    fetchDepth: 0
+    persistCredentials: false
+  - task: DownloadSecureFile@1
+    name: prodKey
+    inputs:
+      secureFile: 'oilgas-prod-encrypted.p8'
+  - bash: |
+      set -euo pipefail
+      test "$(git rev-parse HEAD)" = "$REVIEWED_SHA"
+      git merge-base --is-ancestor "$REVIEWED_SHA" refs/remotes/origin/main
+      python3.12 -m venv "$AGENT_TEMPDIRECTORY/prod-$BUILD_BUILDID"
+      source "$AGENT_TEMPDIRECTORY/prod-$BUILD_BUILDID/bin/activate"
+      python -m pip install -r requirements.txt
+      dbt deps --project-dir dbt --profiles-dir dbt --target local
+      python -m ai.ci.check
+      python -m unittest discover -s tests
+    workingDirectory: oilgas_pipeline
+    env:
+      REVIEWED_SHA: $(ReviewedSha)
+      DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'
+  - bash: |
+      set -euo pipefail
+      source "$AGENT_TEMPDIRECTORY/prod-$BUILD_BUILDID/bin/activate"
+      python -m ai.ci.candidate
+    workingDirectory: oilgas_pipeline
+    env:
+      REVIEWED_SHA: $(ReviewedSha)
+      DEPLOY_ENV: PROD
+      DELIVERY_STEP: $(DeliveryStep)
+      RELEASE_ID: $(ReleaseId)
+      OILGAS_PROD_ALLOWED: $(ProdAllowed)
+      OILGAS_SECURE_FILE: $(prodKey.secureFilePath)
+      OILGAS_KEY_PASSPHRASE: $(ProdKeyPassphrase)
+      SNOWFLAKE_USER: OILGAS_PROD_DEPLOY_SVC
+      SNOWFLAKE_ACCOUNT: $(Account)
+      SNAPSHOT: $(Snapshot)
+      CORPUS: $(Corpus)
+      AS_OF: $(AsOf)
+      DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'

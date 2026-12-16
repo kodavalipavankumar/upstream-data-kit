@@ -33,12 +33,15 @@ class Budget:
             )
 
     @classmethod
-    def from_trial(cls, receipt, rates, path=OUT / "allowance.sqlite"):
+    def from_trial(cls, receipt, rates, path=None):
         """Charge the full unsettled ledger against the latest free balance.
         This deliberately counts already billed project costs twice until settled.
         """
         from datetime import timedelta
 
+        if path is None:
+            current = OUT / "continuation.sqlite"
+            path = current if current.exists() else OUT / "allowance.sqlite"
         balance = json.loads(Path(receipt).read_bytes())
         rate_sheet = json.loads(Path(rates).read_bytes())
         row = balance["rows"][0]
@@ -68,7 +71,17 @@ class Budget:
             or min(prices.values()) <= 0
         ):
             raise PermissionError("missing compute rates")
-        available = Decimal(row["free_usage_balance"]) / max(prices.values())
+        # Multiple rates for a service must never resolve to an arbitrary last row.
+        compute = [
+            Decimal(q["effective_rate"])
+            for q in rate_sheet["rows"]
+            if q["currency"] == "USD"
+            and q["date"] == row["date"]
+            and q["rating_type"] == "COMPUTE"
+        ]
+        if not all(rate.is_finite() and rate > 0 for rate in compute):
+            raise PermissionError("invalid compute rate")
+        available = Decimal(row["free_usage_balance"]) / max(compute)
         if not available.is_finite() or available <= 1:
             raise PermissionError("free entitlement exhausted")
         b = cls(available, observed + timedelta(days=1), path)

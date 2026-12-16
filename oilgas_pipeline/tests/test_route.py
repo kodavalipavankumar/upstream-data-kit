@@ -21,16 +21,16 @@ class Router(TestCase):
             create table sealed_release_manifest(release_id varchar,digest varchar,definition struct(
               master_version varchar, environment varchar, release varchar,source varchar,corpus varchar,ready boolean,sealed boolean,dependencies varchar[]));
             insert into harness_policy values(repeat('c',64));
-            insert into sealed_release_manifest values ('R0002',repeat('d',64),
-               {'master_version':'VERSION$2','environment':'PROD','release':'R0002','source':repeat('a',64),
+            insert into sealed_release_manifest values ('R0007',repeat('d',64),
+               {'master_version':'VERSION$2','environment':'PROD','release':'R0007','source':repeat('a',64),
                'corpus': repeat('b',64),'ready':true,'sealed':true,'dependencies':['stage','search','reference']});
             insert into data_snapshot_inventory values (repeat('a',64),true);
-            insert into validation_attestation values ('R0002',repeat('d',64),repeat('c',64),repeat('e',64),current_date);
+            insert into validation_attestation values ('R0007',repeat('d',64),repeat('c',64),repeat('e',64),current_date);
             alter table validation_attestation add column observed_definition struct(
               master_version varchar, environment varchar, release varchar,source varchar,corpus varchar,ready boolean,sealed boolean,dependencies varchar[]);
             update validation_attestation set observed_definition=(select definition from sealed_release_manifest);
-            insert into active_release values ('PROD','R0002',repeat('d',64),
-                'OILGAS_GOLD_PROD.AI_R0002.MASTER_ORCHESTRATOR!VERSION$2',null)
+            insert into active_release values ('PROD','R0007',repeat('d',64),
+                'OILGAS_GOLD_PROD.AI_R0007.MASTER_ORCHESTRATOR!VERSION$2',null)
         """)
         for stmt in self.ddl:
             if stmt.startswith("CREATE SECURE VIEW"):
@@ -68,7 +68,25 @@ class Router(TestCase):
             "update validation_attestation set observed_definition=(select definition from sealed_release_manifest)"
         )
         self.c.execute(
-            "update active_release set endpoint=replace(endpoint,'R0002','R0001')"
+            "update active_release set endpoint=replace(endpoint,'R0007','R0001')"
+        )
+        self.assertEqual(self.count(), 0)
+
+    def test_failed_seal(self):
+        for table in (
+            "active_release",
+            "validation_attestation",
+            "sealed_release_manifest",
+        ):
+            self.c.execute("update " + table + " set release_id='R0002'")
+        self.c.execute(
+            "update sealed_release_manifest set definition=struct_update(definition, release:='R0002')"
+        )
+        self.c.execute(
+            "update validation_attestation set observed_definition=(select definition from sealed_release_manifest)"
+        )
+        self.c.execute(
+            "update active_release set endpoint=replace(endpoint,'R0007','R0002')"
         )
         self.assertEqual(self.count(), 0)
 

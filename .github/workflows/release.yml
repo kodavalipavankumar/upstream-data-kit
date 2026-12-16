@@ -17,6 +17,10 @@ on:
       as_of:
         type: string
         required: true
+      phase:
+        type: choice
+        options: [stage, deploy]
+        required: true
       mode:
         type: choice
         options: [dbt]
@@ -55,6 +59,7 @@ jobs:
         env:
           REVIEWED_SHA: ${{ inputs.sha }}
           RELEASE_ID: ${{ inputs.release_id }}
+          DELIVERY_STEP: ${{ inputs.phase }}
           MODE: ${{ inputs.mode }}
           SNOWFLAKE_USER: OILGAS_DEV_CI_SVC
           SNOWFLAKE_ACCOUNT: ${{ secrets.LAB_ACCOUNT }}

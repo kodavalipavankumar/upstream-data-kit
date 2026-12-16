@@ -89,7 +89,7 @@ def extract_sql(run, target, agent, response):
         if not re.fullmatch("[0-9a-f-]{36}", q):
             raise ValueError("query")
         (row,) = run.sql(
-            f"""select role_name,warehouse_name,execution_status,rows_produced,sha2(query_text,256)
+            f"""select role_name,warehouse_name,execution_status,rows_written_to_result,sha2(query_text,256)
             from table({target.db}.information_schema.query_history_by_user(result_limit=>1000))
             where query_id=%s""",
             params=(q,),
@@ -103,6 +103,7 @@ def extract_sql(run, target, agent, response):
             sql,
         ):
             raise ValueError("history mismatch")
+        history = run.cur.sfqid
         cols = [x["name"].upper() for x in meta["rowType"]]
         if (
             not cols
@@ -110,11 +111,15 @@ def extract_sql(run, target, agent, response):
             or any(len(line) != len(cols) for line in table.get("data", []))
         ):
             raise ValueError("ambiguous columns")
+        from ops.traces import scan_result
+
+        scan = scan_result(run, q, cols, table.get("data", []))
         statements.append(
             dict(
                 query=q,
                 sql=sql,
-                history=run.cur.sfqid,
+                history=history,
+                result_scan=scan,
                 view=view,
                 fields=cols,
                 rows=table.get("data", []),
@@ -140,7 +145,9 @@ class Investigation:
         model="claude-sonnet-4-6",
     ):
         if (
-            target.release == "R0001"
+            target.release in ("R0001", "R0002")
+            and target.env == "PROD"
+            or target.release == "R0001"
             or target.release != manifest["release"]
             or manifest["namespace"] != target.ai
         ):
@@ -159,8 +166,11 @@ class Investigation:
         self.observed: dict[str, Evidence] = {}
         self.lock = Lock()
         self.used = False
+        self.deadline: float | None = None
 
     def check(self, r):
+        if self.deadline is not None and hasattr(r, "deadline"):
+            r.deadline = min(r.deadline or self.deadline, self.deadline)
         role = self.m["role"]
         r.sql("use secondary roles none")
         if role not in {
@@ -176,6 +186,65 @@ class Investigation:
         if self.authorize(r, self.m) is not True:
             raise PermissionError("stale release or authority")
 
+    async def ask(self, question, as_of, *, context=None, timeout=115):
+        """Resolve a bounded typed scope without accepting SQL or resource identifiers from callers."""
+        from ai.orchestration.discovery import discover, resolve
+
+        started = monotonic()
+        if not 0 < timeout <= 120:
+            raise ValueError("request deadline")
+        self.deadline = started + timeout
+        if self.used:
+            raise PermissionError("request already consumed")
+        prompt = question
+        if context:
+            if (
+                context.get("principal") != self.m["principal"]
+                or context.get("release") != self.t.release
+                or context.get("manifest") != digest(self.m)
+                or context.get("role") != self.m["role"]
+            ):
+                raise PermissionError("conversation scope")
+            prompt = json.dumps(dict(previous=context["scope"], turn=question))
+        with self.session() as r:
+            self.check(r)
+            selection = discover(r, self.t, self.m, prompt, self.reserve, self.model)
+            self.receipts["selection"] = selection.receipt
+            tasks, bridge, proof, packet = resolve(
+                r, self.t, self.m, selection.output, as_of
+            )
+            self.check(r)
+        if not tasks:
+            self.used = True
+            return dict(
+                status="AMBIGUOUS"
+                if selection.output["decision"] == "clarify"
+                else "UNSUPPORTED",
+                request=selection.receipt["request"],
+                evidence={},
+                calls=0,
+                receipts=self.receipts,
+            )
+        if packet:
+            from ai.release.snapshot import canonical
+            from ai.knowledge.catalog import POLICY
+
+            if (
+                len(canonical(packet)) > POLICY["max_context_bytes"]
+                or len(packet["bindings"]) > POLICY["max_terms"]
+            ):
+                raise ValueError("knowledge bounds")
+            self._resolved_packet = digest(packet)
+        remaining = timeout - (monotonic() - started)
+        if remaining <= 0:
+            raise TimeoutError("selection consumed investigation window")
+        result = await self.execute(
+            prompt, tasks, bridge=bridge, packet=packet, timeout=remaining
+        )
+        result["selection"] = selection.receipt["request"]
+        result["scope_proof"] = proof
+        return result
+
     async def execute(
         self,
         question,
@@ -189,6 +258,9 @@ class Investigation:
         if self.used:
             raise PermissionError("request already consumed")
         self.used = True
+        self.deadline = min(
+            self.deadline or monotonic() + timeout, monotonic() + timeout
+        )
         if not contracts or not contracts.keys() <= ALLOWED:
             raise PermissionError("specialist")
         for k, c in contracts.items():
@@ -196,7 +268,10 @@ class Investigation:
                 if (
                     k != "DOCUMENTS_AGENT"
                     or "VOLVE_AGENT" not in contracts
-                    or self.t.env != "DEV"
+                    or (
+                        self.t.env == "PROD"
+                        and self.t.release not in ("R0007", "R0008")
+                    )
                 ):
                     raise PermissionError("unscoped report")
                 continue
@@ -237,6 +312,8 @@ class Investigation:
                         )
                 self.reserve("agent", sub)
                 started = monotonic()
+                if r.deadline is not None and monotonic() >= r.deadline:
+                    raise TimeoutError("deadline")
                 raw = r.sql(
                     "select snowflake.cortex.data_agent_run(%s,%s)",
                     params=(
@@ -257,6 +334,12 @@ class Investigation:
                 body = json.loads(raw) if isinstance(raw, str) else raw
                 rec = dict(
                     query=outer,
+                    role=r.role,
+                    principal=digest(self.m["principal"]),
+                    environment=self.t.env,
+                    release=self.t.release,
+                    version=pin,
+                    provider="Snowflake Cortex",
                     agent=name,
                     endpoint=endpoint,
                     elapsed=monotonic() - started,
@@ -341,9 +424,41 @@ class Investigation:
                     for k, expected in c.identity
                 ):
                     raise ValueError("wrong entity")
-                number = Decimal(
-                    statement["rows"][0][statement["fields"].index(c.field)]
-                )
+                cell = statement["rows"][0][statement["fields"].index(c.field)]
+                if cell is None:
+                    ((ref,),) = r.sql(c.sql, params=c.params or None).fetchall()
+                    if (
+                        ref is not None
+                        or not r.cur.sfqid
+                        or r.cur.sfqid == statement["query"]
+                    ):
+                        raise ValueError("no-data mismatch")
+                    rec["reference"] = r.cur.sfqid
+                    self.check(r)
+                    empty = Evidence(
+                        self.t.release,
+                        self.m["data"],
+                        self.m["corpus"],
+                        self.t.ai + "." + name,
+                        pin,
+                        statement["query"],
+                        c.metric,
+                        None,
+                        c.unit,
+                        c.grain,
+                        c.well,
+                        c.period,
+                        (view, r.cur.sfqid),
+                        "no matching measurement",
+                        "measurement",
+                        status="NO_DATA",
+                    )
+                    with self.lock:
+                        if empty.query in self.observed:
+                            raise ValueError("replay")
+                        self.observed[empty.query] = empty
+                    return empty
+                number = Decimal(str(cell))
                 if not number.is_finite():
                     raise ValueError("invalid value")
                 ((independent,),) = r.sql(c.sql, params=c.params or None).fetchall()
@@ -405,9 +520,14 @@ class Investigation:
                         for k, c in contracts.items()
                     },
                 )
+                started = monotonic()
                 raw = planner(*args)
+                self.check(r)
                 rec = self.receipts["plan" + str(len(self.receipts))] = {
                     **planner.receipts[-1],
+                    "elapsed": monotonic() - started,
+                    "role": r.role,
+                    "release": self.t.release,
                     "decision": raw["decision"],
                     "synthesis": raw["synthesis"],
                     "tasks": [
@@ -425,6 +545,12 @@ class Investigation:
                         for t in parsed.tasks
                     ) or len({t.agent for t in parsed.tasks}) != len(parsed.tasks):
                         raise ValueError("unavailable specialist output")
+                    if (
+                        parsed.decision == "execute"
+                        and not args[-1]
+                        and {t.agent for t in parsed.tasks} != set(contracts)
+                    ):
+                        raise ValueError("missing selected objective")
                     if (
                         "DOCUMENTS_AGENT" in contracts
                         and parsed.decision == "execute"
@@ -448,6 +574,11 @@ class Investigation:
             try:
                 return await asyncio.to_thread(solve, *args)
             except Error as exc:
+                if exc.errno in (604, 605):
+                    self.receipts.setdefault(args[-1], {}).update(
+                        query=exc.sfqid, cancelled=exc.errno == 604, code=exc.errno
+                    )
+                    raise TimeoutError("statement interrupted") from exc
                 raise RuntimeError("Snowflake specialist call failed") from exc
             except (KeyError, ValueError, TypeError) as exc:
                 if args[-1] in self.receipts:
@@ -463,7 +594,9 @@ class Investigation:
 
         result = await answer(
             question,
-            self.m,
+            dict(self.m, approved_packets=[self._resolved_packet])
+            if hasattr(self, "_resolved_packet")
+            else self.m,
             set(contracts),
             specialist,
             self.observed.get,

@@ -1,4 +1,4 @@
-"""Full DEV candidate job shared by GitHub and a private Azure Pipelines agent."""
+"""Isolated DEV or PROD candidate job shared by GitHub and a private Azure Pipelines agent."""
 
 import json
 import os
@@ -18,8 +18,10 @@ from ai.release.snapshot import digest
 
 def oidc():
     env = os.environ
+    prod = env.get("DEPLOY_ENV") == "PROD"
+    branch = "lab-production" if prod else "lab-candidate"
     if (
-        env.get("GITHUB_REF") != "refs/heads/lab-candidate"
+        env.get("GITHUB_REF") != "refs/heads/" + branch
         or env.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
     ):
         raise PermissionError("candidate branch only")
@@ -38,7 +40,10 @@ def oidc():
     )
     if response.status_code != 200:
         raise PermissionError("OIDC unavailable")
-    return response.json()["value"]
+    token = response.json()["value"]
+    from ai.ci.identity import verify
+
+    return verify(token, env, "production" if prod else "candidate")
 
 
 def server_key(env):
@@ -63,7 +68,8 @@ def server_key(env):
 
 
 def build(manifest, folder, *, key=None):
-    role = "OILGAS_DEV_CI"
+    stage = manifest["environment"]
+    role = "OILGAS_DEV_CI" if stage == "DEV" else "OILGAS_PROD_DEPLOY"
     dev = {
         "type": "snowflake",
         "account": os.environ["SNOWFLAKE_ACCOUNT"],
@@ -72,8 +78,8 @@ def build(manifest, folder, *, key=None):
         "workload_identity_provider": "OIDC",
         "token": "{{ env_var('DBT_ENV_SECRET_OILGAS') }}",
         "role": role,
-        "warehouse": "OILGAS_DEV_QUERY_WH",
-        "database": "OILGAS_GOLD_DEV",
+        "warehouse": f"OILGAS_{stage}_QUERY_WH",
+        "database": "OILGAS_GOLD_" + stage,
         "schema": "MART",
         "threads": 2,
     }
@@ -85,7 +91,7 @@ def build(manifest, folder, *, key=None):
             private_key_path=key,
             private_key_passphrase="{{ env_var('DBT_ENV_SECRET_OILGAS') }}",
         )
-    profile = {"oilgas": {"target": "dev", "outputs": {"dev": dev}}}
+    profile = {"oilgas": {"target": stage.lower(), "outputs": {stage.lower(): dev}}}
     args = json.loads((folder / "rendered/dbt-args.json").read_text())
     if sha(folder / "rendered/dbt-args.json") != manifest["rendered"]["dbt-args.json"]:
         raise ValueError("changed dbt command")
@@ -121,7 +127,7 @@ def build(manifest, folder, *, key=None):
     runs = json.loads(results.read_text(encoding="utf8"))["results"]
     if not runs or any(x["status"] not in ("success", "pass") for x in runs):
         raise ValueError("dbt incomplete")
-    resolved = inventory(results.parent, "dev", manifest["release"])
+    resolved = inventory(results.parent, stage.lower(), manifest["release"])
     if resolved["vars"] != manifest["config"]:
         raise ValueError("build configuration")
     (folder / "dbt-inventory.json").write_text(json.dumps(resolved), encoding="utf8")
@@ -136,20 +142,28 @@ def main():
     import snowflake.connector
 
     env = os.environ
+    stage = env.get("DEPLOY_ENV", "DEV")
+    target = Target(stage, env["RELEASE_ID"])
+    role = "OILGAS_DEV_CI" if stage == "DEV" else "OILGAS_PROD_DEPLOY"
+    step = env.get("DELIVERY_STEP", "deploy")
+    if step not in ("stage", "deploy") or (
+        stage == "PROD" and target.release not in ("R0007", "R0008")
+    ):
+        raise PermissionError("candidate phase")
     key = server_key(env) if env.get("TF_BUILD", "").lower() == "true" else None
     if (
         (not key and env["REVIEWED_SHA"] != env["GITHUB_SHA"])
-        or env["OILGAS_DEV_ALLOWED"] != "true"
-        or env["SNOWFLAKE_USER"] != "OILGAS_DEV_CI_SVC"
+        or env[f"OILGAS_{stage}_ALLOWED"] != "true"
+        or env["SNOWFLAKE_USER"] != role + "_SVC"
         or (
             not key
-            and env["OILGAS_AUDIENCE"] != "oilgas-dev-" + env["GITHUB_REPOSITORY_ID"]
+            and env["OILGAS_AUDIENCE"]
+            != "oilgas-" + stage.lower() + "-" + env["GITHUB_REPOSITORY_ID"]
         )
     ):
         raise PermissionError("approval mismatch")
-    target = Target("DEV", env["RELEASE_ID"])
     mode = "dbt"
-    if target.release == "R0001" or env.get("MODE", "dbt") != "dbt":
+    if target.release in ("R0001", "R0002") or env.get("MODE", "dbt") != "dbt":
         raise ValueError("mode")
     files, m = package(
         target,
@@ -160,7 +174,7 @@ def main():
         thin=False,
         mode=mode,
     )
-    folder = ROOT / "reports" / "DEV" / target.release / mode
+    folder = ROOT / "reports" / stage / target.release / mode
     artifact = write_bundle(folder, files, m)
     credentials = (
         dict(
@@ -178,11 +192,11 @@ def main():
     with snowflake.connector.connect(
         account=env["SNOWFLAKE_ACCOUNT"],
         user=env["SNOWFLAKE_USER"],
-        role="OILGAS_DEV_CI",
-        warehouse="OILGAS_DEV_QUERY_WH",
+        role=role,
+        warehouse=f"OILGAS_{stage}_QUERY_WH",
         **credentials,
         session_parameters={
-            "QUERY_TAG": "OILGAS_DEV_" + target.release,
+            "QUERY_TAG": f"OILGAS_{stage}_" + target.release,
             "STATEMENT_TIMEOUT_IN_SECONDS": 120,
         },
     ) as con:
@@ -211,6 +225,16 @@ def main():
             candidate.verify_snapshot()
         else:
             candidate.snapshot()
+        if step == "stage":
+            print("Staged and read back", artifact)
+            return
+        if "knowledge/authorization.json" in files:
+            from ai.release.delivery import readback
+
+            for side, field in (("rendered", "rendered"), ("source", "inputs")):
+                readback(
+                    cur, f"@{target.db}.OPS.SEALED_{target.release}/" + side, m[field]
+                )
         artifacts = build(m, folder, key=key)
         receipt = deploy(candidate, ROOT / "dbt/target", folder, corpus)
         print(

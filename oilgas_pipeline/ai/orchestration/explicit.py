@@ -250,8 +250,21 @@ async def answer(
         if name not in grants or name not in names:
             return "DENIED", None
         text = task.objective + "\nRequest " + question
+        selected = None
         if packet:
-            text += "\nApproved measurement context " + canonical(packet).decode()
+            from ai.ci.render import read
+
+            views = read("agents/registry.yaml")[name]["views"]
+            from ai.ci.semantic import Target, views as definitions
+
+            env = "PROD" if "_PROD." in manifest["namespace"] else "DEV"
+            resources = definitions(Target(env, manifest["release"]))
+            allowed = {resources[k]["name"] for k in views}
+            terms = [b for b in packet["bindings"] if b["view"] in allowed]
+            if terms:
+                selected = dict(packet, bindings=terms)
+        if selected:
+            text += "\nApproved measurement context " + canonical(selected).decode()
         if predecessors:
             facts = [
                 dict(
@@ -286,7 +299,7 @@ async def answer(
                 credits=None,
                 release=manifest["release"],
                 input_hash=digest(text),
-                packet=digest(packet) if packet else None,
+                packet=digest(selected) if selected else None,
             )
             t = monotonic()
             value = None
@@ -316,6 +329,7 @@ async def answer(
                 status = "DENIED"
             except TimeoutError:
                 status = "TIMEOUT"
+                entry["cancellation"] = "unconfirmed"
             except (ValueError, KeyError, TypeError, ConnectionError, RuntimeError):
                 status = "ERROR"
             entry.update(status=status, seconds=monotonic() - t)
@@ -376,6 +390,10 @@ async def answer(
                 else:
                     batch.append((t, present))
             results = await asyncio.gather(*(invoke(t, p) for t, p in batch))
+            if any(status == "DENIED" for status, _ in results):
+                valid.clear()
+                synthesis.clear()
+                return finish("DENIED")
             for (t, _), (s, e) in zip(batch, results):
                 completed[t.id] = (s, e)
                 if e:

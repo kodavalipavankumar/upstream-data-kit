@@ -286,9 +286,15 @@ class Resolver:
         self.target = target
         self.terms = {}
         defs = views(target)
+        from ai.knowledge.succession import REPLACEMENTS, approved
+
+        allowed = approved() if target.release in REPLACEMENTS else None
         bindings = seed("binding")
         for term in seed("term"):
-            if term["status"] != "approved" or (
+            if allowed is not None:
+                if term["term_id"] not in allowed:
+                    continue
+            elif term["status"] != "approved" or (
                 not (
                     term["approval"] == "release-reviewed-v1"
                     and (

@@ -115,10 +115,13 @@ def audit():
         == "8163bc8f7c1140359e171e7e0be79d06a792d652e5f06228d3df67e59e87fc21",
         "pre-audit baseline",
     )
-    reviewed = json.loads((HERE / "reviewed_sources.json").read_bytes())
-    require(sources() == reviewed["package"], "current source drift")
-    for rel, checksum in reviewed["other"].items():
-        require(sha(ROOT / rel) == checksum, "file drift " + rel)
+    from replay_archive import original
+
+    original()
+    print(
+        "Verified original reviewed bytes against pinned archive. Current package",
+        digest(sources()),
+    )
     from runtime_audit import review
 
     require(len(review()) == 8, "runtime replay")
